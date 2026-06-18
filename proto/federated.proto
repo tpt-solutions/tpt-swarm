@@ -1,0 +1,72 @@
+syntax = "proto3";
+
+package swarm.v1;
+
+option go_package = "github.com/tpt-swarm/swarm-orchestrator/proto/gen;swarmv1";
+
+// A gradient delta from one robot's local training.
+// The orchestrator collects these per skill, runs FedAvg, and redistributes.
+message ModelUpdate {
+  string update_id = 1;
+  string skill_id = 2;
+  string robot_id = 3;
+  string base_version = 4;       // version of the skill this delta is relative to
+  bytes gradient_delta = 5;      // serialized gradient tensor (flatbuffers or raw bytes)
+  int32 num_training_samples = 6; // weight for FedAvg
+  float local_loss = 7;
+  int64 timestamp_ms = 8;
+}
+
+message SubmitUpdateRequest {
+  ModelUpdate update = 1;
+}
+
+message SubmitUpdateResponse {
+  string update_id = 1;
+  bool accepted = 2;
+  string aggregation_round_id = 3; // which round this update will be included in
+}
+
+// After FedAvg, the orchestrator distributes an aggregated delta back to agents.
+message AggregatedUpdate {
+  string aggregation_id = 1;
+  string skill_id = 2;
+  string new_version = 3;
+  bytes aggregated_delta = 4;
+  int32 num_contributors = 5;
+  float aggregate_loss = 6;
+  int64 aggregated_at_ms = 7;
+}
+
+message AggregationRound {
+  string round_id = 1;
+  string skill_id = 2;
+  int32 updates_received = 3;
+  int32 updates_required = 4;   // min updates before aggregation triggers
+  int64 window_open_ms = 5;
+  int64 window_close_ms = 6;
+  AggregationRoundStatus status = 7;
+}
+
+enum AggregationRoundStatus {
+  ROUND_COLLECTING = 0;
+  ROUND_AGGREGATING = 1;
+  ROUND_COMPLETE = 2;
+  ROUND_FAILED = 3;
+}
+
+message GetAggregatedUpdateRequest {
+  string skill_id = 1;
+  string current_version = 2;
+}
+
+service FederatedService {
+  rpc SubmitUpdate(SubmitUpdateRequest) returns (SubmitUpdateResponse);
+  rpc GetAggregatedUpdate(GetAggregatedUpdateRequest) returns (AggregatedUpdate);
+  rpc StreamAggregatedUpdates(GetAggregatedUpdateRequest) returns (stream AggregatedUpdate);
+  rpc GetAggregationRound(GetAggregationRoundRequest) returns (AggregationRound);
+}
+
+message GetAggregationRoundRequest {
+  string skill_id = 1;
+}

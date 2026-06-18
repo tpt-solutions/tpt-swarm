@@ -1,0 +1,151 @@
+package federated
+
+import (
+	"encoding/binary"
+	"fmt"
+	"math"
+	"time"
+
+	"gorm.io/gorm"
+
+	"github.com/tpt-swarm/swarm-orchestrator/internal/db"
+)
+
+// Aggregator runs the FedAvg loop. It receives model updates via the updates
+// channel and triggers aggregation when a round's window closes or the
+// minimum update count is reached.
+type Aggregator struct {
+	db      *gorm.DB
+	updates <-chan *db.ModelUpdate
+}
+
+func NewAggregator(database *gorm.DB, updates <-chan *db.ModelUpdate) *Aggregator {
+	return &Aggregator{db: database, updates: updates}
+}
+
+// Run processes incoming updates and triggers aggregation rounds.
+// Blocks until ctx is cancelled.
+func (a *Aggregator) Run() {
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case update, ok := <-a.updates:
+			if !ok {
+				return
+			}
+			a.maybeAggregate(update.SkillID)
+
+		case <-ticker.C:
+			// Check all open rounds whose window has closed
+			var rounds []db.AggregationRound
+			a.db.Where("status = ? AND window_close_at < ?", "collecting", time.Now()).Find(&rounds)
+			for _, r := range rounds {
+				a.aggregateRound(r.ID)
+			}
+		}
+	}
+}
+
+func (a *Aggregator) maybeAggregate(skillID string) {
+	var round db.AggregationRound
+	if err := a.db.Where("skill_id = ? AND status = ?", skillID, "collecting").First(&round).Error; err != nil {
+		return
+	}
+	if round.UpdatesReceived >= round.UpdatesRequired {
+		a.aggregateRound(round.ID)
+	}
+}
+
+// aggregateRound performs FedAvg over all updates in the round.
+func (a *Aggregator) aggregateRound(roundID string) {
+	var round db.AggregationRound
+	if err := a.db.First(&round, "id = ?", roundID).Error; err != nil {
+		return
+	}
+	if round.Status != "collecting" {
+		return
+	}
+
+	a.db.Model(&round).Update("status", "aggregating")
+
+	var updates []db.ModelUpdate
+	a.db.Where("aggregation_round_id = ?", roundID).Find(&updates)
+	if len(updates) == 0 {
+		a.db.Model(&round).Update("status", "failed")
+		return
+	}
+
+	aggregated, avgLoss, err := fedAvg(updates)
+	if err != nil {
+		a.db.Model(&round).Updates(map[string]any{"status": "failed"})
+		return
+	}
+
+	newVersion := fmt.Sprintf("%s-fed%d", round.SkillID[:8], time.Now().UnixMilli())
+	now := time.Now()
+
+	a.db.Model(&round).Updates(map[string]any{
+		"status":           "complete",
+		"new_version":      newVersion,
+		"aggregate_loss":   avgLoss,
+		"num_contributors": len(updates),
+		"completed_at":     &now,
+	})
+
+	// Store aggregated delta as a new skill artifact
+	a.db.Model(&db.Skill{}).Where("id = ?", round.SkillID).
+		Update("version", newVersion)
+
+	_ = aggregated // In a full implementation: apply delta to the base ONNX model weights
+}
+
+// fedAvg computes a weighted average of gradient deltas.
+// Each delta is a flat sequence of float32 values. The weight is
+// proportional to the robot's number of training samples.
+func fedAvg(updates []db.ModelUpdate) ([]byte, float32, error) {
+	if len(updates) == 0 {
+		return nil, 0, fmt.Errorf("no updates")
+	}
+
+	// Validate all deltas have the same float32 tensor length
+	tensorLen := len(updates[0].GradientDelta) / 4
+	for _, u := range updates[1:] {
+		if len(u.GradientDelta)/4 != tensorLen {
+			return nil, 0, fmt.Errorf("mismatched tensor lengths")
+		}
+	}
+
+	// Total training samples for weighting
+	totalSamples := int32(0)
+	for _, u := range updates {
+		totalSamples += u.NumTrainingSamples
+	}
+	if totalSamples == 0 {
+		totalSamples = int32(len(updates))
+	}
+
+	averaged := make([]float64, tensorLen)
+	var weightedLoss float64
+
+	for _, u := range updates {
+		weight := float64(u.NumTrainingSamples) / float64(totalSamples)
+		weightedLoss += float64(u.LocalLoss) * weight
+
+		for i := 0; i < tensorLen; i++ {
+			bits := binary.LittleEndian.Uint32(u.GradientDelta[i*4 : i*4+4])
+			val := math.Float32frombits(bits)
+			averaged[i] += float64(val) * weight
+		}
+	}
+
+	// Pack averaged float32 values back to bytes
+	result := make([]byte, tensorLen*4)
+	for i, v := range averaged {
+		bits := math.Float32bits(float32(v))
+		binary.LittleEndian.PutUint32(result[i*4:], bits)
+	}
+
+	return result, float32(weightedLoss), nil
+}

@@ -1,0 +1,96 @@
+package db
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+// Robot represents a registered SwarmOS agent (real or simulated).
+type Robot struct {
+	ID           string         `gorm:"primarykey" json:"id"`
+	Name         string         `json:"name"`
+	ChassisType  string         `json:"chassis_type"`
+	LastSeen     time.Time      `json:"last_seen"`
+	Status       string         `json:"status"` // idle, executing_skill, error, offline
+	BatteryPct   float32        `json:"battery_percent"`
+	PoseX        float64        `json:"pose_x"`
+	PoseY        float64        `json:"pose_y"`
+	PoseYaw      float64        `json:"pose_yaw"`
+	CurrentSkill string         `json:"current_skill_id"`
+	IsSimulated  bool           `json:"is_simulated"`
+	Sensors      StringSlice    `gorm:"type:text" json:"sensors"`
+	DOF          int32          `json:"dof"`
+	AgentVersion string         `json:"agent_version"`
+	CreatedAt    time.Time      `json:"created_at"`
+	UpdatedAt    time.Time      `json:"updated_at"`
+	DeletedAt    gorm.DeletedAt `gorm:"index" json:"-"`
+}
+
+// Skill is a registered ONNX model + manifest in the skill registry.
+type Skill struct {
+	ID          string         `gorm:"primarykey" json:"id"`
+	Name        string         `gorm:"uniqueIndex:idx_skill_version" json:"name"`
+	Version     string         `gorm:"uniqueIndex:idx_skill_version" json:"version"`
+	Description string         `json:"description"`
+	Author      string         `json:"author"`
+	ONNXPath    string         `json:"-"`
+	ManifestRaw string         `gorm:"type:text" json:"manifest"`
+	SizeBytes   int64          `json:"size_bytes"`
+	CreatedAt   time.Time      `json:"created_at"`
+	UpdatedAt   time.Time      `json:"updated_at"`
+	DeletedAt   gorm.DeletedAt `gorm:"index" json:"-"`
+}
+
+// Deployment tracks which skills have been deployed to which robots.
+type Deployment struct {
+	ID         string    `gorm:"primarykey" json:"id"`
+	SkillID    string    `gorm:"index" json:"skill_id"`
+	RobotID    string    `gorm:"index" json:"robot_id"`
+	Status     string    `json:"status"` // pending, active, completed, failed
+	DeployedAt time.Time `json:"deployed_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+// ModelUpdate stores a gradient delta submitted by an agent for FedAvg.
+type ModelUpdate struct {
+	ID                  string    `gorm:"primarykey" json:"id"`
+	SkillID             string    `gorm:"index" json:"skill_id"`
+	RobotID             string    `json:"robot_id"`
+	BaseVersion         string    `json:"base_version"`
+	AggregationRoundID  string    `gorm:"index" json:"aggregation_round_id"`
+	GradientDelta       []byte    `json:"-"`
+	NumTrainingSamples  int32     `json:"num_training_samples"`
+	LocalLoss           float32   `json:"local_loss"`
+	Timestamp           time.Time `json:"timestamp"`
+}
+
+// AggregationRound tracks one FedAvg aggregation cycle for a skill.
+type AggregationRound struct {
+	ID               string    `gorm:"primarykey" json:"id"`
+	SkillID          string    `gorm:"index" json:"skill_id"`
+	Status           string    `json:"status"` // collecting, aggregating, complete, failed
+	UpdatesReceived  int       `json:"updates_received"`
+	UpdatesRequired  int       `json:"updates_required"`
+	NewVersion       string    `json:"new_version"`
+	AggregateLoss    float32   `json:"aggregate_loss"`
+	NumContributors  int       `json:"num_contributors"`
+	WindowOpenAt     time.Time `json:"window_open_at"`
+	WindowCloseAt    time.Time `json:"window_close_at"`
+	CompletedAt      *time.Time `json:"completed_at,omitempty"`
+}
+
+func BeforeCreate(db *gorm.DB) error {
+	return db.AutoMigrate(
+		&Robot{},
+		&Skill{},
+		&Deployment{},
+		&ModelUpdate{},
+		&AggregationRound{},
+	)
+}
+
+func NewID() string {
+	return uuid.New().String()
+}

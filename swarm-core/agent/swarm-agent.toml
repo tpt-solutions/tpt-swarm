@@ -1,0 +1,14 @@
+# SwarmOS Agent Configuration
+# Override any field with SWARM_AGENT_* environment variables
+
+orchestrator_addr = "http://localhost:9090"
+grpc_tls = false
+heartbeat_interval_ms = 500
+skill_cache_dir = "/tmp/swarm-skills"
+p2p_listen_addr = "/ip4/0.0.0.0/tcp/0"
+p2p_bootstrap_peers = []
+ros2_namespace = "robot"
+chassis_type = "generic_differential_drive"
+simulated = false
+
+# robot_id = "my-robot-001"  # leave unset to have orchestrator assign one

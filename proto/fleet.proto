@@ -1,0 +1,67 @@
+syntax = "proto3";
+
+package swarm.v1;
+
+option go_package = "github.com/tpt-swarm/swarm-orchestrator/proto/gen;swarmv1";
+
+import "robot.proto";
+
+message FleetStatus {
+  int32 total_robots = 1;
+  int32 online_robots = 2;
+  int32 idle_robots = 3;
+  int32 executing_robots = 4;
+  int32 error_robots = 5;
+  int32 simulated_robots = 6;
+  repeated RobotState robot_states = 7;
+  int64 timestamp_ms = 8;
+}
+
+message TaskAssignment {
+  string assignment_id = 1;
+  string robot_id = 2;
+  string skill_id = 3;
+  TaskPriority priority = 4;
+  map<string, string> parameters = 5;
+  int64 assigned_at_ms = 6;
+  int64 deadline_ms = 7;
+}
+
+enum TaskPriority {
+  TASK_PRIORITY_NORMAL = 0;
+  TASK_PRIORITY_HIGH = 1;
+  TASK_PRIORITY_CRITICAL = 2;
+}
+
+message TaskAssignmentResponse {
+  string assignment_id = 1;
+  bool accepted = 2;
+  string rejection_reason = 3;
+}
+
+message FleetCommand {
+  string command_id = 1;
+  FleetCommandType type = 2;
+  repeated string robot_ids = 3;  // empty = all robots
+  string skill_id = 4;
+}
+
+enum FleetCommandType {
+  FLEET_CMD_STOP_ALL = 0;
+  FLEET_CMD_DEPLOY_SKILL = 1;
+  FLEET_CMD_RETURN_TO_BASE = 2;
+  FLEET_CMD_EMERGENCY_STOP = 3;
+}
+
+service FleetService {
+  rpc GetFleetStatus(FleetStatusRequest) returns (FleetStatus);
+  rpc AssignTask(TaskAssignment) returns (TaskAssignmentResponse);
+  rpc BroadcastCommand(FleetCommand) returns (FleetCommandResponse);
+  rpc StreamFleetUpdates(FleetStatusRequest) returns (stream FleetStatus);
+}
+
+message FleetStatusRequest {}
+message FleetCommandResponse {
+  string command_id = 1;
+  int32 robots_acknowledged = 2;
+}

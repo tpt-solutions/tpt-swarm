@@ -1,0 +1,83 @@
+syntax = "proto3";
+
+package swarm.v1;
+
+option go_package = "github.com/tpt-swarm/swarm-orchestrator/proto/gen;swarmv1";
+
+// RobotState is sent from the on-robot agent to the orchestrator every 500ms.
+message RobotState {
+  string robot_id = 1;
+  string chassis_type = 2;
+  RobotStatus status = 3;
+  float battery_percent = 4;
+  repeated JointState joint_states = 5;
+  Pose pose = 6;
+  string current_skill_id = 7;
+  bool is_simulated = 8;
+  int64 timestamp_ms = 9;
+}
+
+message JointState {
+  string name = 1;
+  double position = 2;
+  double velocity = 3;
+  double effort = 4;
+}
+
+message Pose {
+  double x = 1;
+  double y = 2;
+  double z = 3;
+  double roll = 4;
+  double pitch = 5;
+  double yaw = 6;
+}
+
+enum RobotStatus {
+  ROBOT_STATUS_UNKNOWN = 0;
+  ROBOT_STATUS_IDLE = 1;
+  ROBOT_STATUS_EXECUTING_SKILL = 2;
+  ROBOT_STATUS_ERROR = 3;
+  ROBOT_STATUS_CHARGING = 4;
+  ROBOT_STATUS_OFFLINE = 5;
+}
+
+message HeartbeatRequest {
+  RobotState state = 1;
+}
+
+message HeartbeatResponse {
+  bool acknowledged = 1;
+  // Optional: orchestrator can piggyback a command on the heartbeat ACK
+  oneof command {
+    string deploy_skill_id = 2;
+    string cancel_skill_id = 3;
+  }
+}
+
+message RobotCapabilities {
+  string robot_id = 1;
+  string chassis_type = 2;
+  int32 degrees_of_freedom = 3;
+  repeated string sensors = 4;       // e.g. ["lidar", "camera", "imu"]
+  repeated string supported_skills = 5;
+  float max_payload_kg = 6;
+  bool can_fly = 7;
+}
+
+message RegisterRequest {
+  RobotCapabilities capabilities = 1;
+  string agent_version = 2;
+  string orchestrator_addr = 3;
+}
+
+message RegisterResponse {
+  string assigned_robot_id = 1;
+  string p2p_bootstrap_addr = 2;
+}
+
+service RobotService {
+  rpc Register(RegisterRequest) returns (RegisterResponse);
+  rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
+  rpc StreamTelemetry(stream HeartbeatRequest) returns (stream HeartbeatResponse);
+}

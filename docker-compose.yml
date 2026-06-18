@@ -1,0 +1,59 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: swarm
+      POSTGRES_PASSWORD: swarm_dev
+      POSTGRES_DB: swarmdb
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U swarm -d swarmdb"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  orchestrator:
+    build:
+      context: ./swarm-orchestrator
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8080:8080"   # REST API + WebSocket
+      - "9090:9090"   # gRPC
+      - "4001:4001"   # libp2p P2P
+    environment:
+      DATABASE_URL: "postgres://swarm:swarm_dev@postgres:5432/swarmdb"
+      GRPC_ADDR: "0.0.0.0:9090"
+      HTTP_ADDR: "0.0.0.0:8080"
+      P2P_ADDR: "/ip4/0.0.0.0/tcp/4001"
+      SKILL_STORAGE_PATH: "/data/skills"
+      FEDERATED_WINDOW_SECONDS: "60"
+      FEDERATED_MIN_UPDATES: "2"
+    volumes:
+      - skill_storage:/data/skills
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  dashboard:
+    build:
+      context: ./swarm-dashboard
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "5173:80"
+    environment:
+      VITE_ORCHESTRATOR_URL: "http://localhost:8080"
+      VITE_WS_URL: "ws://localhost:8080"
+    depends_on:
+      - orchestrator
+
+volumes:
+  postgres_data:
+  skill_storage:

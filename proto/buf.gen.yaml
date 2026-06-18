@@ -1,0 +1,8 @@
+version: v1
+plugins:
+  - plugin: buf.build/protocolbuffers/go
+    out: ../swarm-orchestrator/proto/gen
+    opt: paths=source_relative
+  - plugin: buf.build/grpc/go
+    out: ../swarm-orchestrator/proto/gen
+    opt: paths=source_relative,require_unimplemented_servers=false

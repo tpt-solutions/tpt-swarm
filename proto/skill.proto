@@ -1,0 +1,66 @@
+syntax = "proto3";
+
+package swarm.v1;
+
+option go_package = "github.com/tpt-swarm/swarm-orchestrator/proto/gen;swarmv1";
+
+message TensorSpec {
+  string name = 1;
+  repeated int32 shape = 2;
+  string dtype = 3;  // "float32", "float64", "int64"
+}
+
+message HardwareRequirements {
+  int32 min_dof = 1;
+  repeated string sensors = 2;
+  bool requires_flight = 3;
+  float min_battery_percent = 4;
+}
+
+message SkillManifest {
+  string skill_id = 1;
+  string name = 2;
+  string version = 3;
+  string description = 4;
+  repeated TensorSpec input_schema = 5;
+  repeated TensorSpec output_schema = 6;
+  HardwareRequirements hardware_requirements = 7;
+  int64 created_at_ms = 8;
+  string author = 9;
+}
+
+message DeployRequest {
+  string skill_id = 1;
+  string robot_id = 2;
+  SkillManifest manifest = 3;
+}
+
+// Response is a stream of chunks for the ONNX model file
+message DeployChunk {
+  bytes data = 1;
+  bool is_last = 2;
+  int64 total_bytes = 3;
+}
+
+message DeployAck {
+  string skill_id = 1;
+  bool success = 2;
+  string error_message = 3;
+}
+
+message SkillExecutionResult {
+  string skill_id = 1;
+  string robot_id = 2;
+  bool success = 3;
+  float duration_seconds = 4;
+  int64 timestamp_ms = 5;
+}
+
+service SkillService {
+  // Orchestrator streams an ONNX model to the agent
+  rpc DeploySkill(DeployRequest) returns (stream DeployChunk);
+  // Agent confirms successful deployment and load
+  rpc AcknowledgeDeploy(DeployAck) returns (DeployAck);
+  // Agent reports task completion
+  rpc ReportExecution(SkillExecutionResult) returns (DeployAck);
+}

@@ -1,0 +1,43 @@
+# Rust
+swarm-core/target/
+**/*.rs.bk
+Cargo.lock
+
+# Go
+swarm-orchestrator/vendor/
+swarm-orchestrator/*.exe
+swarm-orchestrator/bin/
+
+# Node / TypeScript
+swarm-dashboard/node_modules/
+swarm-dashboard/dist/
+swarm-dashboard/.vite/
+
+# Gazebo / ROS2
+sim/build/
+sim/install/
+sim/log/
+**/__pycache__/
+*.pyc
+
+# Generated protobuf code
+proto/gen/
+
+# Database
+*.db
+*.sqlite
+
+# Environment / secrets
+.env
+.env.local
+*.pem
+*.key
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/
+.idea/
+*.swp

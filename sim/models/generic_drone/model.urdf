@@ -1,0 +1,123 @@
+<?xml version="1.0" ?>
+<!-- Generic quadrotor drone URDF for SwarmOS simulation.
+     Uses the Gazebo MulticopterMotorModel plugin for realistic rotor physics. -->
+<robot name="generic_drone">
+
+  <!-- Central body -->
+  <link name="base_link">
+    <inertial>
+      <mass value="1.5"/>
+      <inertia ixx="0.02" ixy="0" ixz="0" iyy="0.02" iyz="0" izz="0.04"/>
+    </inertial>
+    <visual>
+      <geometry><box size="0.30 0.30 0.06"/></geometry>
+      <material name="body"><color rgba="0.1 0.1 0.1 1"/></material>
+    </visual>
+    <collision>
+      <geometry><box size="0.30 0.30 0.06"/></geometry>
+    </collision>
+  </link>
+
+  <!-- Rotor macro: front-left, front-right, back-left, back-right -->
+  <!-- FR -->
+  <link name="rotor_fr">
+    <inertial><mass value="0.02"/><inertia ixx="9.75e-7" ixy="0" ixz="0" iyy="4.17e-5" iyz="0" izz="4.17e-5"/></inertial>
+    <visual>
+      <geometry><cylinder radius="0.10" length="0.005"/></geometry>
+      <material name="rotor"><color rgba="0.5 0.5 0.5 0.8"/></material>
+    </visual>
+  </link>
+  <joint name="rotor_fr_joint" type="continuous">
+    <parent link="base_link"/><child link="rotor_fr"/>
+    <origin xyz="0.15 -0.15 0.02" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+  </joint>
+
+  <!-- FL -->
+  <link name="rotor_fl">
+    <inertial><mass value="0.02"/><inertia ixx="9.75e-7" ixy="0" ixz="0" iyy="4.17e-5" iyz="0" izz="4.17e-5"/></inertial>
+    <visual>
+      <geometry><cylinder radius="0.10" length="0.005"/></geometry>
+      <material name="rotor"><color rgba="0.5 0.5 0.5 0.8"/></material>
+    </visual>
+  </link>
+  <joint name="rotor_fl_joint" type="continuous">
+    <parent link="base_link"/><child link="rotor_fl"/>
+    <origin xyz="0.15 0.15 0.02" rpy="0 0 0"/>
+    <axis xyz="0 0 -1"/>
+  </joint>
+
+  <!-- BR -->
+  <link name="rotor_br">
+    <inertial><mass value="0.02"/><inertia ixx="9.75e-7" ixy="0" ixz="0" iyy="4.17e-5" iyz="0" izz="4.17e-5"/></inertial>
+    <visual>
+      <geometry><cylinder radius="0.10" length="0.005"/></geometry>
+      <material name="rotor"><color rgba="0.5 0.5 0.5 0.8"/></material>
+    </visual>
+  </link>
+  <joint name="rotor_br_joint" type="continuous">
+    <parent link="base_link"/><child link="rotor_br"/>
+    <origin xyz="-0.15 -0.15 0.02" rpy="0 0 0"/>
+    <axis xyz="0 0 -1"/>
+  </joint>
+
+  <!-- BL -->
+  <link name="rotor_bl">
+    <inertial><mass value="0.02"/><inertia ixx="9.75e-7" ixy="0" ixz="0" iyy="4.17e-5" iyz="0" izz="4.17e-5"/></inertial>
+    <visual>
+      <geometry><cylinder radius="0.10" length="0.005"/></geometry>
+      <material name="rotor"><color rgba="0.5 0.5 0.5 0.8"/></material>
+    </visual>
+  </link>
+  <joint name="rotor_bl_joint" type="continuous">
+    <parent link="base_link"/><child link="rotor_bl"/>
+    <origin xyz="-0.15 0.15 0.02" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+  </joint>
+
+  <!-- Camera -->
+  <link name="camera_link">
+    <visual><geometry><box size="0.03 0.03 0.03"/></geometry></visual>
+  </link>
+  <joint name="camera_joint" type="fixed">
+    <parent link="base_link"/><child link="camera_link"/>
+    <origin xyz="0.15 0 -0.02" rpy="0 0.3 0"/>
+  </joint>
+
+  <gazebo reference="camera_link">
+    <sensor name="drone_camera" type="camera">
+      <always_on>true</always_on>
+      <update_rate>30</update_rate>
+      <camera>
+        <horizontal_fov>1.5708</horizontal_fov>
+        <image><width>640</width><height>480</height></image>
+      </camera>
+      <topic>camera/image_raw</topic>
+    </sensor>
+  </gazebo>
+
+  <gazebo>
+    <plugin filename="gz-sim-multicopter-motor-model-system"
+            name="gz::sim::systems::MulticopterMotorModel">
+      <robotNamespace>drone</robotNamespace>
+      <jointName>rotor_fr_joint</jointName>
+      <linkName>rotor_fr</linkName>
+      <turningDirection>ccw</turningDirection>
+      <timeConstantUp>0.0125</timeConstantUp>
+      <timeConstantDown>0.025</timeConstantDown>
+      <maxRotVelocity>838</maxRotVelocity>
+      <motorConstant>8.54858e-06</motorConstant>
+      <momentConstant>0.016</momentConstant>
+      <commandSubTopic>command/motor_speed</commandSubTopic>
+      <motorNumber>0</motorNumber>
+      <rotorDragCoefficient>8.06428e-05</rotorDragCoefficient>
+      <rollingMomentCoefficient>1e-06</rollingMomentCoefficient>
+    </plugin>
+    <plugin filename="gz-sim-joint-state-publisher-system"
+            name="gz::sim::systems::JointStatePublisher">
+      <topic>joint_states</topic>
+    </plugin>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+  </gazebo>
+
+</robot>

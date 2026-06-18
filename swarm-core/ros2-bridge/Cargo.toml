@@ -1,0 +1,23 @@
+[package]
+name = "ros2-bridge"
+version = "0.1.0"
+edition = "2021"
+
+[features]
+# Enable real ROS2 integration (requires ROS2 sourced at build time)
+ros2 = ["dep:r2r"]
+
+[dependencies]
+tokio = { workspace = true }
+anyhow = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+serde = { workspace = true }
+futures = { workspace = true }
+async-trait = "0.1"
+chrono = { workspace = true }
+proto-gen = { path = "../proto-gen" }
+
+# ROS2 Rust bindings — only compiled when `ros2` feature is enabled
+# Requires ROS2 to be installed and sourced: source /opt/ros/humble/setup.bash
+r2r = { version = "0.9", optional = true }

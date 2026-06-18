@@ -1,0 +1,107 @@
+<?xml version="1.0" ?>
+<sdf version="1.7">
+  <world name="warehouse">
+
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+    <plugin filename="gz-sim-contact-system" name="gz::sim::systems::Contact"/>
+
+    <light type="directional" name="sun">
+      <cast_shadows>true</cast_shadows>
+      <pose>0 0 10 0 0 0</pose>
+      <diffuse>0.8 0.8 0.8 1</diffuse>
+      <specular>0.2 0.2 0.2 1</specular>
+      <direction>-0.5 0.1 -0.9</direction>
+    </light>
+
+    <!-- Floor -->
+    <model name="ground_plane">
+      <static>true</static>
+      <link name="link">
+        <collision name="collision">
+          <geometry><plane><normal>0 0 1</normal><size>100 100</size></plane></geometry>
+        </collision>
+        <visual name="visual">
+          <geometry><plane><normal>0 0 1</normal><size>100 100</size></plane></geometry>
+          <material>
+            <ambient>0.4 0.4 0.4 1</ambient>
+            <diffuse>0.4 0.4 0.4 1</diffuse>
+          </material>
+        </visual>
+      </link>
+    </model>
+
+    <!-- Warehouse walls -->
+    <model name="north_wall">
+      <static>true</static>
+      <pose>0 25 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="col"><geometry><box><size>50 0.2 3</size></box></geometry></collision>
+        <visual name="vis"><geometry><box><size>50 0.2 3</size></box></geometry>
+          <material><ambient>0.6 0.6 0.6 1</ambient></material></visual>
+      </link>
+    </model>
+
+    <model name="south_wall">
+      <static>true</static>
+      <pose>0 -25 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="col"><geometry><box><size>50 0.2 3</size></box></geometry></collision>
+        <visual name="vis"><geometry><box><size>50 0.2 3</size></box></geometry>
+          <material><ambient>0.6 0.6 0.6 1</ambient></material></visual>
+      </link>
+    </model>
+
+    <model name="east_wall">
+      <static>true</static>
+      <pose>25 0 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="col"><geometry><box><size>0.2 50 3</size></box></geometry></collision>
+        <visual name="vis"><geometry><box><size>0.2 50 3</size></box></geometry>
+          <material><ambient>0.6 0.6 0.6 1</ambient></material></visual>
+      </link>
+    </model>
+
+    <model name="west_wall">
+      <static>true</static>
+      <pose>-25 0 1.5 0 0 0</pose>
+      <link name="link">
+        <collision name="col"><geometry><box><size>0.2 50 3</size></box></geometry></collision>
+        <visual name="vis"><geometry><box><size>0.2 50 3</size></box></geometry>
+          <material><ambient>0.6 0.6 0.6 1</ambient></material></visual>
+      </link>
+    </model>
+
+    <!-- Shelving units -->
+    <model name="shelf_row_1">
+      <static>true</static>
+      <pose>5 0 0.75 0 0 0</pose>
+      <link name="link">
+        <collision name="col"><geometry><box><size>1.0 10 1.5</size></box></geometry></collision>
+        <visual name="vis"><geometry><box><size>1.0 10 1.5</size></box></geometry>
+          <material><ambient>0.5 0.4 0.3 1</ambient></material></visual>
+      </link>
+    </model>
+
+    <model name="shelf_row_2">
+      <static>true</static>
+      <pose>-5 0 0.75 0 0 0</pose>
+      <link name="link">
+        <collision name="col"><geometry><box><size>1.0 10 1.5</size></box></geometry></collision>
+        <visual name="vis"><geometry><box><size>1.0 10 1.5</size></box></geometry>
+          <material><ambient>0.5 0.4 0.3 1</ambient></material></visual>
+      </link>
+    </model>
+
+  </world>
+</sdf>

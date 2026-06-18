@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/components/layout.tsx","./src/hooks/usetelemetry.ts","./src/lib/api.ts","./src/lib/utils.ts","./src/views/federated.tsx","./src/views/fleet.tsx","./src/views/simulation.tsx","./src/views/skills.tsx"],"version":"5.9.3"}

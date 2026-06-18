@@ -1,0 +1,121 @@
+package main
+
+import (
+	"context"
+	"net"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/labstack/echo/v4"
+	"github.com/labstack/echo/v4/middleware"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/reflection"
+
+	"github.com/tpt-swarm/swarm-orchestrator/internal/config"
+	"github.com/tpt-swarm/swarm-orchestrator/internal/db"
+	"github.com/tpt-swarm/swarm-orchestrator/internal/federated"
+	"github.com/tpt-swarm/swarm-orchestrator/internal/fleet"
+	"github.com/tpt-swarm/swarm-orchestrator/internal/grpcserver"
+	"github.com/tpt-swarm/swarm-orchestrator/internal/p2p"
+	"github.com/tpt-swarm/swarm-orchestrator/internal/registry"
+	"github.com/tpt-swarm/swarm-orchestrator/internal/sim"
+	"github.com/tpt-swarm/swarm-orchestrator/internal/ws"
+	pb "github.com/tpt-swarm/swarm-orchestrator/proto/gen"
+)
+
+func main() {
+	log.Logger = log.Output(zerolog.ConsoleWriter{Out: os.Stderr})
+	zerolog.SetGlobalLevel(zerolog.InfoLevel)
+
+	cfg := config.Load()
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+
+	// --- Database ---
+	database, err := db.Connect(cfg.DatabaseURL)
+	if err != nil {
+		log.Fatal().Err(err).Msg("database connection failed")
+	}
+	log.Info().Msg("database connected")
+
+	// --- WebSocket hub ---
+	hub := ws.NewHub()
+
+	// --- Federated aggregator channel ---
+	fedUpdates := make(chan *db.ModelUpdate, 256)
+
+	// --- gRPC server ---
+	grpcSrv := grpcserver.New(database, hub, cfg.SkillStoragePath, fedUpdates)
+	grpcServer := grpc.NewServer()
+	pb.RegisterRobotServiceServer(grpcServer, grpcSrv)
+	pb.RegisterSkillServiceServer(grpcServer, grpcSrv)
+	pb.RegisterFederatedServiceServer(grpcServer, grpcSrv)
+	pb.RegisterFleetServiceServer(grpcServer, grpcSrv)
+	reflection.Register(grpcServer)
+
+	grpcLis, err := net.Listen("tcp", cfg.GRPCAddr)
+	if err != nil {
+		log.Fatal().Err(err).Str("addr", cfg.GRPCAddr).Msg("gRPC listen failed")
+	}
+	go func() {
+		log.Info().Str("addr", cfg.GRPCAddr).Msg("gRPC server listening")
+		if err := grpcServer.Serve(grpcLis); err != nil {
+			log.Error().Err(err).Msg("gRPC server error")
+		}
+	}()
+
+	// --- FedAvg aggregator ---
+	aggregator := federated.NewAggregator(database, fedUpdates)
+	go aggregator.Run()
+	log.Info().Msg("federated aggregator running")
+
+	// --- P2P gossip server ---
+	p2pSrv, err := p2p.NewServer(ctx, cfg.P2PAddr)
+	if err != nil {
+		log.Warn().Err(err).Msg("P2P server failed to start (non-fatal)")
+	} else {
+		log.Info().Strs("addrs", p2pSrv.Addrs()).Msg("P2P gossip server listening")
+		go p2pSrv.HealthTicker(ctx, hub.Broadcast)
+	}
+
+	// --- HTTP/Echo server ---
+	e := echo.New()
+	e.HideBanner = true
+	e.Use(middleware.Recover())
+	e.Use(middleware.CORSWithConfig(middleware.CORSConfig{
+		AllowOrigins: []string{"*"},
+		AllowMethods: []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
+	}))
+	e.Use(middleware.RequestLoggerWithConfig(middleware.RequestLoggerConfig{
+		LogURI:    true,
+		LogStatus: true,
+		LogValuesFunc: func(c echo.Context, v middleware.RequestLoggerValues) error {
+			log.Info().Str("uri", v.URI).Int("status", v.Status).Msg("request")
+			return nil
+		},
+	}))
+
+	fleet.NewHandler(database, hub).Register(e)
+	registry.NewHandler(database, cfg.SkillStoragePath).Register(e)
+	federated.NewHandler(database).Register(e)
+	sim.NewHandler().Register(e)
+
+	e.GET("/health", func(c echo.Context) error {
+		return c.JSON(200, map[string]string{"status": "ok"})
+	})
+
+	go func() {
+		log.Info().Str("addr", cfg.HTTPAddr).Msg("HTTP server listening")
+		if err := e.Start(cfg.HTTPAddr); err != nil {
+			log.Info().Msg("HTTP server shut down")
+		}
+	}()
+
+	<-ctx.Done()
+	log.Info().Msg("shutting down orchestrator")
+	grpcServer.GracefulStop()
+	e.Shutdown(context.Background())
+}

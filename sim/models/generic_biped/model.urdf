@@ -1,0 +1,120 @@
+<?xml version="1.0" ?>
+<!-- Generic bipedal humanoid URDF for SwarmOS simulation.
+     Simplified 14-DOF skeleton: torso + 2 arms (3 DOF each) + 2 legs (4 DOF each).
+     Intended for use with Gazebo/ROS2 Humble or later. -->
+<robot name="generic_biped">
+
+  <!-- Base/torso -->
+  <link name="base_link">
+    <inertial>
+      <mass value="30.0"/>
+      <inertia ixx="1.0" ixy="0" ixz="0" iyy="1.0" iyz="0" izz="0.5"/>
+    </inertial>
+    <visual>
+      <geometry><box size="0.35 0.25 0.50"/></geometry>
+      <material name="torso"><color rgba="0.3 0.4 0.8 1"/></material>
+    </visual>
+    <collision>
+      <geometry><box size="0.35 0.25 0.50"/></geometry>
+    </collision>
+  </link>
+
+  <!-- Head -->
+  <link name="head">
+    <inertial><mass value="3.0"/><inertia ixx="0.05" ixy="0" ixz="0" iyy="0.05" iyz="0" izz="0.05"/></inertial>
+    <visual>
+      <geometry><sphere radius="0.12"/></geometry>
+      <material name="head"><color rgba="0.8 0.7 0.6 1"/></material>
+    </visual>
+    <collision><geometry><sphere radius="0.12"/></geometry></collision>
+  </link>
+  <joint name="neck" type="revolute">
+    <parent link="base_link"/><child link="head"/>
+    <origin xyz="0 0 0.35" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-1.5" upper="1.5" effort="10" velocity="2"/>
+  </joint>
+
+  <!-- Left upper arm -->
+  <link name="left_upper_arm">
+    <inertial><mass value="2.0"/><inertia ixx="0.02" ixy="0" ixz="0" iyy="0.02" iyz="0" izz="0.005"/></inertial>
+    <visual>
+      <geometry><cylinder radius="0.04" length="0.28"/></geometry>
+      <material name="arm"><color rgba="0.3 0.4 0.8 1"/></material>
+    </visual>
+    <collision><geometry><cylinder radius="0.04" length="0.28"/></geometry></collision>
+  </link>
+  <joint name="left_shoulder" type="revolute">
+    <parent link="base_link"/><child link="left_upper_arm"/>
+    <origin xyz="0.25 0 0.15" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-2.5" upper="2.5" effort="30" velocity="3"/>
+  </joint>
+
+  <!-- Right upper arm (mirror) -->
+  <link name="right_upper_arm">
+    <inertial><mass value="2.0"/><inertia ixx="0.02" ixy="0" ixz="0" iyy="0.02" iyz="0" izz="0.005"/></inertial>
+    <visual>
+      <geometry><cylinder radius="0.04" length="0.28"/></geometry>
+      <material name="arm"><color rgba="0.3 0.4 0.8 1"/></material>
+    </visual>
+    <collision><geometry><cylinder radius="0.04" length="0.28"/></geometry></collision>
+  </link>
+  <joint name="right_shoulder" type="revolute">
+    <parent link="base_link"/><child link="right_upper_arm"/>
+    <origin xyz="-0.25 0 0.15" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-2.5" upper="2.5" effort="30" velocity="3"/>
+  </joint>
+
+  <!-- Left thigh -->
+  <link name="left_thigh">
+    <inertial><mass value="4.0"/><inertia ixx="0.05" ixy="0" ixz="0" iyy="0.05" iyz="0" izz="0.01"/></inertial>
+    <visual>
+      <geometry><cylinder radius="0.05" length="0.35"/></geometry>
+      <material name="leg"><color rgba="0.2 0.3 0.6 1"/></material>
+    </visual>
+    <collision><geometry><cylinder radius="0.05" length="0.35"/></geometry></collision>
+  </link>
+  <joint name="left_hip" type="revolute">
+    <parent link="base_link"/><child link="left_thigh"/>
+    <origin xyz="0.1 0 -0.30" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-2.0" upper="2.0" effort="60" velocity="3"/>
+  </joint>
+
+  <!-- Right thigh -->
+  <link name="right_thigh">
+    <inertial><mass value="4.0"/><inertia ixx="0.05" ixy="0" ixz="0" iyy="0.05" iyz="0" izz="0.01"/></inertial>
+    <visual>
+      <geometry><cylinder radius="0.05" length="0.35"/></geometry>
+      <material name="leg"><color rgba="0.2 0.3 0.6 1"/></material>
+    </visual>
+    <collision><geometry><cylinder radius="0.05" length="0.35"/></geometry></collision>
+  </link>
+  <joint name="right_hip" type="revolute">
+    <parent link="base_link"/><child link="right_thigh"/>
+    <origin xyz="-0.1 0 -0.30" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-2.0" upper="2.0" effort="60" velocity="3"/>
+  </joint>
+
+  <!-- ROS2 Gazebo plugin: diff-drive via footprint -->
+  <gazebo>
+    <plugin filename="gz-sim-diff-drive-system" name="gz::sim::systems::DiffDrive">
+      <left_joint>left_hip</left_joint>
+      <right_joint>right_hip</right_joint>
+      <wheel_separation>0.2</wheel_separation>
+      <wheel_radius>0.05</wheel_radius>
+      <max_linear_acceleration>2</max_linear_acceleration>
+      <topic>cmd_vel</topic>
+      <odom_topic>odom</odom_topic>
+      <tf_topic>tf</tf_topic>
+    </plugin>
+    <plugin filename="gz-sim-joint-state-publisher-system" name="gz::sim::systems::JointStatePublisher">
+      <topic>joint_states</topic>
+    </plugin>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+  </gazebo>
+
+</robot>

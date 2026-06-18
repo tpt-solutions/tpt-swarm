@@ -1,0 +1,19 @@
+[package]
+name = "skill-executor"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+tokio = { workspace = true }
+anyhow = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+serde = { workspace = true }
+serde_yaml = { workspace = true }
+futures = { workspace = true }
+ros2-bridge = { path = "../ros2-bridge" }
+proto-gen = { path = "../proto-gen" }
+
+# ONNX Runtime Rust wrapper
+ort = { version = "2.0.0-rc.12", features = ["load-dynamic"] }
+ndarray = "0.17"
