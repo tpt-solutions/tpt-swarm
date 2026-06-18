@@ -174,10 +174,21 @@ _Nothing in progress_
 
 ## Phase 5: Integration & Verification
 
+- [x] `buf generate` — Go proto stubs generated (`proto/gen/*.pb.go`)
+- [x] `cargo check` on swarm-core — passes (warnings only)
+- [x] `npm install && npm run build` on swarm-dashboard — builds clean
+- [x] Fixed: `ort::Session` import path (`ort::session::Session`)
+- [x] Fixed: `inputs!` macro now uses `TensorRef::from_array_view()`
+- [x] Fixed: `Session::builder()` errors mapped via `.map_err()` (ort::Error not Send+Sync)
+- [x] Fixed: session wrapped in `std::sync::Mutex` for `&self` inference
+- [x] Fixed: `import.meta.env` TypeScript — added `vite/client` types
+- [x] Fixed: `vite.config.ts` `__dirname` / `path` — added `@types/node` + `"node"` types
+- [x] Fixed: `avgContributors` unused variable — added to Federated stats grid
+- [x] Fixed: `proto/buf.gen.yaml` created for Go codegen
+- [x] Fixed: `go.mod` missing `go-libp2p-pubsub` dependency added
+- [x] Fixed: `grpcserver/server.go` `Clauses()` → `Save()` (GORM)
 - [ ] `docker-compose up` smoke test (postgres + orchestrator + dashboard)
-- [ ] `buf generate` — compile protos for Go
-- [ ] `cargo check` on swarm-core
-- [ ] `npm install && npm run build` on swarm-dashboard
+- [ ] `go build ./...` on swarm-orchestrator (needs Go installed)
 - [ ] Launch 3 simulated warehouse robots via `sim_launch.py`
 - [ ] Confirm robots appear in dashboard fleet view
 - [ ] Upload sample ONNX skill stub
