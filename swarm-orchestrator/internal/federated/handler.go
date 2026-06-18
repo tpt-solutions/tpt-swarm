@@ -22,6 +22,12 @@ func (h *FedHandler) Register(e *echo.Echo) {
 	v1.GET("/rounds", h.ListRounds)
 	v1.GET("/rounds/:id", h.GetRound)
 	v1.GET("/skills/:skill_id/updates", h.ListUpdates)
+
+	// Subscription management (operator-primary; robots may call if FederationControl="robot").
+	robots := e.Group("/api/v1/robots")
+	robots.GET("/:robot_id/subscriptions", h.ListSubscriptions)
+	robots.PUT("/:robot_id/subscriptions/:skill_id", h.UpsertSubscription)
+	robots.DELETE("/:robot_id/subscriptions/:skill_id", h.DeleteSubscription)
 }
 
 func (h *FedHandler) ListRounds(c echo.Context) error {
@@ -53,4 +59,85 @@ func (h *FedHandler) ListUpdates(c echo.Context) error {
 	h.db.Where("skill_id = ?", c.Param("skill_id")).
 		Order("timestamp DESC").Limit(100).Find(&updates)
 	return c.JSON(http.StatusOK, updates)
+}
+
+// ── Subscription endpoints ────────────────────────────────────────────────────
+
+func (h *FedHandler) ListSubscriptions(c echo.Context) error {
+	var subs []db.RobotSkillSubscription
+	h.db.Where("robot_id = ?", c.Param("robot_id")).Find(&subs)
+	return c.JSON(http.StatusOK, subs)
+}
+
+func (h *FedHandler) UpsertSubscription(c echo.Context) error {
+	robotID := c.Param("robot_id")
+	skillID := c.Param("skill_id")
+
+	// Validate the robot exists.
+	var robot db.Robot
+	if err := h.db.First(&robot, "id = ?", robotID).Error; err != nil {
+		return echo.ErrNotFound
+	}
+
+	var body struct {
+		Participation string `json:"participation"`
+		ControlSource string `json:"control_source"`
+	}
+	if err := c.Bind(&body); err != nil {
+		return echo.ErrBadRequest
+	}
+	if body.Participation != db.ParticipationFull && body.Participation != db.ParticipationReceiveOnly {
+		return echo.NewHTTPError(http.StatusBadRequest, "participation must be 'full' or 'receive-only'")
+	}
+
+	// Determine control source: caller context decides (HTTP = operator unless robot routes itself).
+	source := db.FederationControlOperator
+	if body.ControlSource == db.FederationControlRobot {
+		if robot.FederationControl != db.FederationControlRobot {
+			return echo.NewHTTPError(http.StatusForbidden, "robot federation control is operator-managed")
+		}
+		source = db.FederationControlRobot
+	}
+
+	// Enforce MaxSkills for robot-controlled subscriptions on new (non-wildcard) entries.
+	if source == db.FederationControlRobot && robot.MaxSkills > 0 && skillID != "*" {
+		var existing db.RobotSkillSubscription
+		isNew := h.db.Where("robot_id = ? AND skill_id = ?", robotID, skillID).First(&existing).Error != nil
+		if isNew {
+			var total int64
+			h.db.Model(&db.RobotSkillSubscription{}).
+				Where("robot_id = ? AND skill_id != ?", robotID, "*").Count(&total)
+			if total >= int64(robot.MaxSkills) {
+				return echo.NewHTTPError(http.StatusConflict, "max_skills limit reached")
+			}
+		}
+	}
+
+	sub := db.RobotSkillSubscription{
+		ID:            db.NewID(),
+		RobotID:       robotID,
+		SkillID:       skillID,
+		Participation: body.Participation,
+		ControlSource: source,
+	}
+	result := h.db.Where("robot_id = ? AND skill_id = ?", robotID, skillID).FirstOrCreate(&sub)
+	if result.Error != nil {
+		return echo.ErrInternalServerError
+	}
+	h.db.Model(&sub).Updates(map[string]any{
+		"participation":  body.Participation,
+		"control_source": source,
+	})
+	return c.JSON(http.StatusOK, sub)
+}
+
+func (h *FedHandler) DeleteSubscription(c echo.Context) error {
+	robotID := c.Param("robot_id")
+	skillID := c.Param("skill_id")
+
+	result := h.db.Where("robot_id = ? AND skill_id = ?", robotID, skillID).Delete(&db.RobotSkillSubscription{})
+	if result.RowsAffected == 0 {
+		return echo.ErrNotFound
+	}
+	return c.NoContent(http.StatusNoContent)
 }

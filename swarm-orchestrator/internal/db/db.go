@@ -29,6 +29,7 @@ func Connect(dsn string) (*gorm.DB, error) {
 		&Deployment{},
 		&ModelUpdate{},
 		&AggregationRound{},
+		&RobotSkillSubscription{},
 	); err != nil {
 		return nil, err
 	}

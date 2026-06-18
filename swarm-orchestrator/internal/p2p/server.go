@@ -8,6 +8,7 @@ import (
 
 	"github.com/libp2p/go-libp2p"
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
+	pb "github.com/libp2p/go-libp2p-pubsub/pb"
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/multiformats/go-multiaddr"
 	"github.com/rs/zerolog/log"
@@ -50,7 +51,7 @@ func NewServer(ctx context.Context, listenAddr string) (*Server, error) {
 	}
 
 	ps, err := pubsub.NewGossipSub(ctx, h,
-		pubsub.WithMessageIdFn(func(msg *pubsub.Message) string {
+		pubsub.WithMessageIdFn(func(msg *pb.Message) string {
 			h := fnv.New64a()
 			h.Write(msg.Data)
 			return string(h.Sum(nil))

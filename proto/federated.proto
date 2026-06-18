@@ -58,6 +58,41 @@ enum AggregationRoundStatus {
 message GetAggregatedUpdateRequest {
   string skill_id = 1;
   string current_version = 2;
+  string robot_id = 3; // optional: when set, server enforces subscription and capability filters
+}
+
+// ── Skill subscriptions ───────────────────────────────────────────────────────
+
+enum Participation {
+  PARTICIPATION_FULL         = 0; // train + receive (default)
+  PARTICIPATION_RECEIVE_ONLY = 1; // receive aggregated updates only, never contribute training
+}
+
+message SkillSubscription {
+  string        robot_id       = 1;
+  string        skill_id       = 2; // "*" means all skills
+  Participation participation  = 3;
+  string        control_source = 4; // "operator" | "robot"
+}
+
+message RegisterSkillSubscriptionRequest {
+  string        robot_id      = 1;
+  string        skill_id      = 2;
+  Participation participation = 3;
+}
+
+message RegisterSkillSubscriptionResponse {
+  bool   accepted = 1;
+  string reason   = 2;
+}
+
+message RemoveSkillSubscriptionRequest {
+  string robot_id = 1;
+  string skill_id = 2;
+}
+
+message RemoveSkillSubscriptionResponse {
+  bool accepted = 1;
 }
 
 service FederatedService {
@@ -65,6 +100,8 @@ service FederatedService {
   rpc GetAggregatedUpdate(GetAggregatedUpdateRequest) returns (AggregatedUpdate);
   rpc StreamAggregatedUpdates(GetAggregatedUpdateRequest) returns (stream AggregatedUpdate);
   rpc GetAggregationRound(GetAggregationRoundRequest) returns (AggregationRound);
+  rpc RegisterSkillSubscription(RegisterSkillSubscriptionRequest) returns (RegisterSkillSubscriptionResponse);
+  rpc RemoveSkillSubscription(RemoveSkillSubscriptionRequest)     returns (RemoveSkillSubscriptionResponse);
 }
 
 message GetAggregationRoundRequest {

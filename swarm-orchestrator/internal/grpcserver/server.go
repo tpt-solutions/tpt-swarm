@@ -8,10 +8,12 @@ import (
 	"time"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"gorm.io/gorm"
 
 	"github.com/tpt-swarm/swarm-orchestrator/internal/db"
+	"github.com/tpt-swarm/swarm-orchestrator/internal/federated"
 	"github.com/tpt-swarm/swarm-orchestrator/internal/ws"
 	pb "github.com/tpt-swarm/swarm-orchestrator/proto/gen"
 )
@@ -192,10 +194,49 @@ func (s *Server) ReportExecution(ctx context.Context, result *pb.SkillExecutionR
 
 // ── FederatedService ──────────────────────────────────────────────────────────
 
+// robotParticipation returns the effective participation mode for a robot/skill pair.
+// Returns "excluded" if the robot lacks hardware capabilities or is in selective mode
+// without a matching subscription. Returns ParticipationFull if no subscriptions are
+// configured (backward-compatible default).
+func (s *Server) robotParticipation(robotID string, skill db.Skill) string {
+	var robot db.Robot
+	if err := s.db.First(&robot, "id = ?", robotID).Error; err != nil {
+		return db.ParticipationFull // unknown robot — be permissive
+	}
+	if !federated.SkillMatchesRobot(skill, robot) {
+		return "excluded"
+	}
+	var sub db.RobotSkillSubscription
+	if err := s.db.Where("robot_id = ? AND skill_id = ?", robotID, skill.ID).First(&sub).Error; err == nil {
+		return sub.Participation
+	}
+	if err := s.db.Where("robot_id = ? AND skill_id = ?", robotID, "*").First(&sub).Error; err == nil {
+		return sub.Participation
+	}
+	// If the robot has any subscriptions (selective mode) but this skill isn't listed, exclude it.
+	var count int64
+	s.db.Model(&db.RobotSkillSubscription{}).Where("robot_id = ?", robotID).Count(&count)
+	if count > 0 {
+		return "excluded"
+	}
+	return db.ParticipationFull
+}
+
 func (s *Server) SubmitUpdate(ctx context.Context, req *pb.SubmitUpdateRequest) (*pb.SubmitUpdateResponse, error) {
 	u := req.GetUpdate()
 	if u == nil {
 		return nil, status.Error(codes.InvalidArgument, "update required")
+	}
+
+	// Gate: reject if this robot is receive-only or excluded for this skill.
+	if u.RobotId != "" {
+		var skill db.Skill
+		if err := s.db.First(&skill, "id = ?", u.SkillId).Error; err == nil {
+			p := s.robotParticipation(u.RobotId, skill)
+			if p == db.ParticipationReceiveOnly || p == "excluded" {
+				return &pb.SubmitUpdateResponse{Accepted: false}, nil
+			}
+		}
 	}
 
 	// Find or create open aggregation round for this skill
@@ -257,6 +298,25 @@ func (s *Server) GetAggregatedUpdate(ctx context.Context, req *pb.GetAggregatedU
 }
 
 func (s *Server) StreamAggregatedUpdates(req *pb.GetAggregatedUpdateRequest, stream pb.FederatedService_StreamAggregatedUpdatesServer) error {
+	// Robots identify themselves via gRPC metadata "robot-id" so the server can
+	// apply subscription and capability filters without a proto schema change.
+	robotID := ""
+	if md, ok := metadata.FromIncomingContext(stream.Context()); ok {
+		if vals := md.Get("robot-id"); len(vals) > 0 {
+			robotID = vals[0]
+		}
+	}
+
+	// Early capability gate: if the robot can't run this skill at all, reject immediately.
+	if robotID != "" && req.SkillId != "" {
+		var skill db.Skill
+		if err := s.db.First(&skill, "id = ?", req.SkillId).Error; err == nil {
+			if s.robotParticipation(robotID, skill) == "excluded" {
+				return status.Errorf(codes.PermissionDenied, "robot %s not eligible for skill %s", robotID, req.SkillId)
+			}
+		}
+	}
+
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	lastVersion := req.CurrentVersion

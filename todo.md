@@ -187,15 +187,17 @@ _Nothing in progress_
 - [x] Fixed: `proto/buf.gen.yaml` created for Go codegen
 - [x] Fixed: `go.mod` missing `go-libp2p-pubsub` dependency added
 - [x] Fixed: `grpcserver/server.go` `Clauses()` → `Save()` (GORM)
-- [ ] `docker-compose up` smoke test (postgres + orchestrator + dashboard)
-- [ ] `go build ./...` on swarm-orchestrator (needs Go installed)
-- [ ] Launch 3 simulated warehouse robots via `sim_launch.py`
-- [ ] Confirm robots appear in dashboard fleet view
-- [ ] Upload sample ONNX skill stub
-- [ ] Deploy skill to simulated robots
-- [ ] Confirm skill executes (robots move in Gazebo)
-- [ ] Trigger federated learning round, confirm model version bumps
-- [ ] Kill orchestrator, confirm P2P gossip continues
+- [ ] `docker-compose up` smoke test (postgres + orchestrator + dashboard) — **BLOCKED: Docker Desktop not installed**
+- [x] `go build ./...` on swarm-orchestrator — passes clean (fixed: `p2p/server.go` `MsgIdFunction` signature `*pubsub.Message` → `*pb.Message` for go-libp2p-pubsub v0.11)
+- [x] `go mod tidy` — `go.sum` generated, all deps resolved
+- [x] Created `skills/warehouse_nav_stub.onnx` + `skills/manifest.yaml` (stub skill for upload test)
+- [ ] Launch 3 simulated warehouse robots via `sim_launch.py` — **BLOCKED: Gazebo + ROS2 Humble (Linux) not available on this machine**
+- [ ] Confirm robots appear in dashboard fleet view — depends on docker-compose
+- [ ] Upload sample ONNX skill stub — assets ready in `skills/`; needs running orchestrator
+- [ ] Deploy skill to simulated robots — needs running orchestrator + sim
+- [ ] Confirm skill executes (robots move in Gazebo) — needs Gazebo
+- [ ] Trigger federated learning round, confirm model version bumps — needs running stack
+- [ ] Kill orchestrator, confirm P2P gossip continues — needs running stack
 
 ---
 

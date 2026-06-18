@@ -1,0 +1,21 @@
+name: warehouse_nav_stub
+version: "0.1.0"
+description: "Stub warehouse navigation skill — slow forward motion for smoke testing"
+author: "tpt-swarm"
+
+input_schema:
+  - name: obs
+    shape: [1, 6]
+    dtype: float32
+
+output_schema:
+  - name: action
+    shape: [1, 2]
+    dtype: float32
+
+hardware_requirements:
+  min_dof: 2
+  sensors:
+    - odom
+  requires_flight: false
+  min_battery_percent: 10.0

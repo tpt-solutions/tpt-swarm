@@ -22,10 +22,12 @@ type Robot struct {
 	IsSimulated  bool           `json:"is_simulated"`
 	Sensors      StringSlice    `gorm:"type:text" json:"sensors"`
 	DOF          int32          `json:"dof"`
-	AgentVersion string         `json:"agent_version"`
-	CreatedAt    time.Time      `json:"created_at"`
-	UpdatedAt    time.Time      `json:"updated_at"`
-	DeletedAt    gorm.DeletedAt `gorm:"index" json:"-"`
+	AgentVersion      string         `json:"agent_version"`
+	FederationControl string         `json:"federation_control"` // "operator" (default) | "robot"
+	MaxSkills         int            `json:"max_skills"`          // 0 = unlimited
+	CreatedAt         time.Time      `json:"created_at"`
+	UpdatedAt         time.Time      `json:"updated_at"`
+	DeletedAt         gorm.DeletedAt `gorm:"index" json:"-"`
 }
 
 // Skill is a registered ONNX model + manifest in the skill registry.
@@ -68,17 +70,37 @@ type ModelUpdate struct {
 
 // AggregationRound tracks one FedAvg aggregation cycle for a skill.
 type AggregationRound struct {
-	ID               string    `gorm:"primarykey" json:"id"`
-	SkillID          string    `gorm:"index" json:"skill_id"`
-	Status           string    `json:"status"` // collecting, aggregating, complete, failed
-	UpdatesReceived  int       `json:"updates_received"`
-	UpdatesRequired  int       `json:"updates_required"`
-	NewVersion       string    `json:"new_version"`
-	AggregateLoss    float32   `json:"aggregate_loss"`
-	NumContributors  int       `json:"num_contributors"`
-	WindowOpenAt     time.Time `json:"window_open_at"`
-	WindowCloseAt    time.Time `json:"window_close_at"`
-	CompletedAt      *time.Time `json:"completed_at,omitempty"`
+	ID              string     `gorm:"primarykey" json:"id"`
+	SkillID         string     `gorm:"index" json:"skill_id"`
+	Status          string     `json:"status"` // collecting, aggregating, complete, failed
+	UpdatesReceived int        `json:"updates_received"`
+	UpdatesRequired int        `json:"updates_required"`
+	NewVersion      string     `json:"new_version"`
+	AggregateLoss   float32    `json:"aggregate_loss"`
+	NumContributors int        `json:"num_contributors"`
+	WindowOpenAt    time.Time  `json:"window_open_at"`
+	WindowCloseAt   time.Time  `json:"window_close_at"`
+	CompletedAt     *time.Time `json:"completed_at,omitempty"`
+}
+
+const (
+	ParticipationFull         = "full"
+	ParticipationReceiveOnly  = "receive-only"
+	FederationControlOperator = "operator"
+	FederationControlRobot    = "robot"
+)
+
+// RobotSkillSubscription records which skills a robot wants to participate in and how.
+// Absence of any rows means the robot participates fully in all skills (default behaviour).
+// skill_id "*" is a wildcard that applies to all skills not matched by an exact row.
+type RobotSkillSubscription struct {
+	ID            string    `gorm:"primarykey" json:"id"`
+	RobotID       string    `gorm:"uniqueIndex:idx_robot_skill" json:"robot_id"`
+	SkillID       string    `gorm:"uniqueIndex:idx_robot_skill" json:"skill_id"`
+	Participation string    `json:"participation"` // "full" | "receive-only"
+	ControlSource string    `json:"control_source"` // "operator" | "robot"
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 func BeforeCreate(db *gorm.DB) error {
@@ -88,6 +110,7 @@ func BeforeCreate(db *gorm.DB) error {
 		&Deployment{},
 		&ModelUpdate{},
 		&AggregationRound{},
+		&RobotSkillSubscription{},
 	)
 }
 
