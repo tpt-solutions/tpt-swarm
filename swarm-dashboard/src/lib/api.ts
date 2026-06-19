@@ -1,5 +1,10 @@
 const BASE = import.meta.env.VITE_ORCHESTRATOR_URL ?? 'http://localhost:8080'
 
+// Optional API key — set VITE_API_KEY in .env / docker-compose env to enable
+// server-side auth. Leave empty for dev (server ignores missing key when
+// API_KEY env var is unset).
+const API_KEY = import.meta.env.VITE_API_KEY ?? ''
+
 export type RobotStatus = 'idle' | 'executing_skill' | 'error' | 'charging' | 'offline'
 
 export interface Robot {
@@ -71,8 +76,14 @@ export interface SimStatus {
   pid?: number
 }
 
+function authHeaders(extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = { ...extra }
+  if (API_KEY) headers['X-API-Key'] = API_KEY
+  return headers
+}
+
 async function get<T>(path: string): Promise<T> {
-  const r = await fetch(`${BASE}${path}`)
+  const r = await fetch(`${BASE}${path}`, { headers: authHeaders() })
   if (!r.ok) throw new Error(`${r.status} ${r.statusText}`)
   return r.json() as Promise<T>
 }
@@ -80,7 +91,7 @@ async function get<T>(path: string): Promise<T> {
 async function post<T>(path: string, body?: unknown): Promise<T> {
   const r = await fetch(`${BASE}${path}`, {
     method: 'POST',
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    headers: authHeaders(body ? { 'Content-Type': 'application/json' } : undefined),
     body: body ? JSON.stringify(body) : undefined,
   })
   if (!r.ok) throw new Error(`${r.status} ${r.statusText}`)
@@ -100,7 +111,11 @@ export const api = {
     list: () => get<Skill[]>('/api/v1/skills'),
     get: (id: string) => get<{ skill: Skill; deployments: Deployment[] }>(`/api/v1/skills/${id}`),
     upload: (form: FormData) =>
-      fetch(`${BASE}/api/v1/skills`, { method: 'POST', body: form }).then(r => r.json()),
+      fetch(`${BASE}/api/v1/skills`, {
+        method: 'POST',
+        headers: authHeaders(),
+        body: form,
+      }).then(r => r.json()),
     deploy: (id: string, robotIds: string[]) =>
       post(`/api/v1/skills/${id}/deploy`, { robot_ids: robotIds }),
   },

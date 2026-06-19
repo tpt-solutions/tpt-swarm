@@ -2,6 +2,8 @@ package fleet
 
 import (
 	"net/http"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -13,7 +15,20 @@ import (
 )
 
 var upgrader = websocket.Upgrader{
-	CheckOrigin: func(r *http.Request) bool { return true },
+	// Allow origins listed in CORS_ALLOW_ORIGINS; fall back to permissive in dev.
+	CheckOrigin: func(r *http.Request) bool {
+		raw := strings.TrimSpace(os.Getenv("CORS_ALLOW_ORIGINS"))
+		if raw == "" || raw == "*" {
+			return true
+		}
+		origin := r.Header.Get("Origin")
+		for _, allowed := range strings.Split(raw, ",") {
+			if strings.EqualFold(strings.TrimSpace(allowed), origin) {
+				return true
+			}
+		}
+		return false
+	},
 }
 
 type Handler struct {
@@ -38,7 +53,7 @@ func (h *Handler) Register(e *echo.Echo) {
 // GET /api/v1/robots
 func (h *Handler) ListRobots(c echo.Context) error {
 	var robots []db.Robot
-	if err := h.db.Where("deleted_at IS NULL").Order("last_seen DESC").Find(&robots).Error; err != nil {
+	if err := h.db.Order("last_seen DESC").Find(&robots).Error; err != nil {
 		return echo.ErrInternalServerError
 	}
 	// Mark robots offline if not seen in 10s

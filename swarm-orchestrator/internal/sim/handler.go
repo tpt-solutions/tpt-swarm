@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"fmt"
 	"net/http"
+	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"time"
 
@@ -13,8 +15,25 @@ import (
 )
 
 var upgrader = websocket.Upgrader{
-	CheckOrigin: func(r *http.Request) bool { return true },
+	CheckOrigin: func(r *http.Request) bool {
+		raw := strings.TrimSpace(os.Getenv("CORS_ALLOW_ORIGINS"))
+		if raw == "" || raw == "*" {
+			return true
+		}
+		origin := r.Header.Get("Origin")
+		for _, allowed := range strings.Split(raw, ",") {
+			if strings.EqualFold(strings.TrimSpace(allowed), origin) {
+				return true
+			}
+		}
+		return false
+	},
 }
+
+// allowedWorlds and allowedRobotTypes are the only values accepted for the
+// Launch endpoint to prevent command-argument injection.
+var allowedWorlds = map[string]bool{"warehouse": true, "outdoor": true}
+var allowedRobotTypes = map[string]bool{"generic_biped": true, "generic_drone": true}
 
 type SimStatus struct {
 	Running    bool      `json:"running"`
@@ -64,6 +83,16 @@ func (h *Handler) Launch(c echo.Context) error {
 	}
 	if body.RobotType == "" {
 		body.RobotType = "generic_biped"
+	}
+
+	if !allowedWorlds[body.World] {
+		return echo.NewHTTPError(http.StatusBadRequest, "unknown world; allowed: warehouse, outdoor")
+	}
+	if !allowedRobotTypes[body.RobotType] {
+		return echo.NewHTTPError(http.StatusBadRequest, "unknown robot type; allowed: generic_biped, generic_drone")
+	}
+	if body.RobotCount > 20 {
+		return echo.NewHTTPError(http.StatusBadRequest, "robot_count must be ≤ 20")
 	}
 
 	h.mu.Lock()

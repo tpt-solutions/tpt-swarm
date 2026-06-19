@@ -29,14 +29,16 @@ type Server struct {
 	hub         *ws.Hub
 	storagePath string
 	fedUpdates  chan<- *db.ModelUpdate
+	p2pAddr     string
 }
 
-func New(database *gorm.DB, hub *ws.Hub, storagePath string, fedUpdates chan<- *db.ModelUpdate) *Server {
+func New(database *gorm.DB, hub *ws.Hub, storagePath string, fedUpdates chan<- *db.ModelUpdate, p2pAddr string) *Server {
 	return &Server{
 		db:          database,
 		hub:         hub,
 		storagePath: storagePath,
 		fedUpdates:  fedUpdates,
+		p2pAddr:     p2pAddr,
 	}
 }
 
@@ -66,8 +68,8 @@ func (s *Server) Register(ctx context.Context, req *pb.RegisterRequest) (*pb.Reg
 	s.db.Save(&robot)
 
 	return &pb.RegisterResponse{
-		AssignedRobotId:   robotID,
-		P2PBootstrapAddr: "/ip4/orchestrator/tcp/4001",
+		AssignedRobotId:  robotID,
+		P2PBootstrapAddr: s.p2pAddr,
 	}, nil
 }
 

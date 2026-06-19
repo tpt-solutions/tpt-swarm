@@ -2,6 +2,7 @@ package federated
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/labstack/echo/v4"
 	"gorm.io/gorm"
@@ -113,12 +114,15 @@ func (h *FedHandler) UpsertSubscription(c echo.Context) error {
 		}
 	}
 
+	now := time.Now()
 	sub := db.RobotSkillSubscription{
 		ID:            db.NewID(),
 		RobotID:       robotID,
 		SkillID:       skillID,
 		Participation: body.Participation,
 		ControlSource: source,
+		CreatedAt:     now,
+		UpdatedAt:     now,
 	}
 	result := h.db.Where("robot_id = ? AND skill_id = ?", robotID, skillID).FirstOrCreate(&sub)
 	if result.Error != nil {
@@ -127,6 +131,7 @@ func (h *FedHandler) UpsertSubscription(c echo.Context) error {
 	h.db.Model(&sub).Updates(map[string]any{
 		"participation":  body.Participation,
 		"control_source": source,
+		"updated_at":     time.Now(),
 	})
 	return c.JSON(http.StatusOK, sub)
 }

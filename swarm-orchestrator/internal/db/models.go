@@ -103,17 +103,6 @@ type RobotSkillSubscription struct {
 	UpdatedAt     time.Time `json:"updated_at"`
 }
 
-func BeforeCreate(db *gorm.DB) error {
-	return db.AutoMigrate(
-		&Robot{},
-		&Skill{},
-		&Deployment{},
-		&ModelUpdate{},
-		&AggregationRound{},
-		&RobotSkillSubscription{},
-	)
-}
-
 func NewID() string {
 	return uuid.New().String()
 }

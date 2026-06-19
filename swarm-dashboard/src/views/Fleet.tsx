@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
-import { Battery, Bot, CircleDot, Wifi, WifiOff } from 'lucide-react'
+import { Battery, Bot, CircleDot, Cpu, Wifi, WifiOff, X, Clock } from 'lucide-react'
+import { useState } from 'react'
 import { useTelemetry } from '@/hooks/useTelemetry'
-import { api, type Robot } from '@/lib/api'
+import { api, type Robot, type Deployment } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
 const STATUS_COLOR: Record<string, string> = {
@@ -12,9 +13,167 @@ const STATUS_COLOR: Record<string, string> = {
   offline: 'bg-gray-500',
 }
 
-function RobotCard({ robot }: { robot: Robot }) {
+const DEPLOY_STATUS_COLOR: Record<string, string> = {
+  pending: 'text-yellow-400',
+  active: 'text-blue-400',
+  completed: 'text-green-400',
+  failed: 'text-red-400',
+}
+
+// ── Robot detail modal ────────────────────────────────────────────────────────
+
+function RobotModal({ robotId, onClose }: { robotId: string; onClose: () => void }) {
+  const { data, isLoading } = useQuery({
+    queryKey: ['robot', robotId],
+    queryFn: () => api.robots.get(robotId),
+    refetchInterval: 2000,
+  })
+
+  const robot = data?.robot
+  const deployments: Deployment[] = data?.deployments ?? []
+
   return (
-    <div className="rounded-lg border border-border bg-card p-4 flex flex-col gap-3">
+    <div
+      className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4"
+      onClick={onClose}
+    >
+      <div
+        className="rounded-xl border border-border bg-card w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden shadow-2xl"
+        onClick={e => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between px-6 py-4 border-b border-border">
+          <div className="flex items-center gap-3">
+            <Bot className="h-5 w-5 text-muted-foreground" />
+            <span className="font-semibold">{robot?.name || robotId.slice(0, 8)}</span>
+            {robot?.is_simulated && (
+              <span className="text-xs px-1.5 py-0.5 rounded bg-purple-900 text-purple-200">sim</span>
+            )}
+            {robot && (
+              <span className={cn('h-2 w-2 rounded-full', STATUS_COLOR[robot.status] ?? 'bg-gray-500')} />
+            )}
+          </div>
+          <button onClick={onClose} className="rounded-md p-1 hover:bg-accent">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {isLoading && (
+          <div className="flex-1 flex items-center justify-center text-muted-foreground p-10">
+            Loading…
+          </div>
+        )}
+
+        {robot && (
+          <div className="flex-1 overflow-y-auto p-6 space-y-6">
+            {/* Live telemetry */}
+            <section>
+              <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-3">Telemetry</h4>
+              <div className="grid grid-cols-2 gap-3 text-sm">
+                <div className="rounded-lg bg-secondary p-3">
+                  <div className="text-xs text-muted-foreground mb-1">Battery</div>
+                  <div className="flex items-center gap-2">
+                    <div className="flex-1 h-2 bg-background rounded-full overflow-hidden">
+                      <div
+                        className={cn('h-full rounded-full', robot.battery_percent > 20 ? 'bg-green-500' : 'bg-red-500')}
+                        style={{ width: `${robot.battery_percent}%` }}
+                      />
+                    </div>
+                    <span className={cn('font-medium', robot.battery_percent <= 20 ? 'text-red-400' : '')}>
+                      {robot.battery_percent.toFixed(0)}%
+                    </span>
+                  </div>
+                </div>
+
+                <div className="rounded-lg bg-secondary p-3">
+                  <div className="text-xs text-muted-foreground mb-1">Status</div>
+                  <div className="flex items-center gap-2">
+                    <span className={cn('h-2 w-2 rounded-full', STATUS_COLOR[robot.status] ?? 'bg-gray-500')} />
+                    <span className="capitalize">{robot.status.replace('_', ' ')}</span>
+                  </div>
+                </div>
+
+                <div className="rounded-lg bg-secondary p-3">
+                  <div className="text-xs text-muted-foreground mb-1">Pose</div>
+                  <div className="font-mono text-xs">
+                    x={robot.pose_x.toFixed(3)} y={robot.pose_y.toFixed(3)}<br />
+                    yaw={robot.pose_yaw.toFixed(3)} rad
+                  </div>
+                </div>
+
+                <div className="rounded-lg bg-secondary p-3">
+                  <div className="text-xs text-muted-foreground mb-1">Hardware</div>
+                  <div className="text-xs">{robot.chassis_type}</div>
+                  <div className="text-xs text-muted-foreground">{robot.dof} DoF · {robot.sensors?.join(', ')}</div>
+                </div>
+              </div>
+            </section>
+
+            {/* Current skill */}
+            {robot.current_skill_id && (
+              <section>
+                <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-3">Active Skill</h4>
+                <div className="flex items-center gap-2 rounded-lg bg-blue-950/50 border border-blue-800 px-4 py-3 text-sm">
+                  <CircleDot className="h-4 w-4 text-blue-400 shrink-0" />
+                  <span className="font-mono text-blue-300">{robot.current_skill_id}</span>
+                </div>
+              </section>
+            )}
+
+            {/* Meta */}
+            <section>
+              <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-3">Info</h4>
+              <dl className="grid grid-cols-2 gap-2 text-xs">
+                <dt className="text-muted-foreground">Agent version</dt>
+                <dd className="font-mono">{robot.agent_version || '—'}</dd>
+                <dt className="text-muted-foreground">Robot ID</dt>
+                <dd className="font-mono truncate">{robot.id}</dd>
+                <dt className="text-muted-foreground">Registered</dt>
+                <dd>{new Date(robot.created_at).toLocaleString()}</dd>
+                <dt className="text-muted-foreground">Last seen</dt>
+                <dd>{new Date(robot.last_seen).toLocaleString()}</dd>
+              </dl>
+            </section>
+
+            {/* Deployment history */}
+            <section>
+              <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-3">
+                Deployment History
+              </h4>
+              {deployments.length === 0 ? (
+                <p className="text-xs text-muted-foreground">No deployments yet.</p>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  {deployments.map(d => (
+                    <div key={d.id} className="flex items-center gap-3 rounded-lg border border-border bg-secondary/50 px-3 py-2 text-xs">
+                      <Cpu className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                      <span className="font-mono truncate flex-1">{d.skill_id.slice(0, 16)}…</span>
+                      <span className={cn('font-medium', DEPLOY_STATUS_COLOR[d.status] ?? 'text-foreground')}>{d.status}</span>
+                      <div className="flex items-center gap-1 text-muted-foreground">
+                        <Clock className="h-3 w-3" />
+                        {new Date(d.deployed_at).toLocaleDateString()}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+// ── Robot card ────────────────────────────────────────────────────────────────
+
+function RobotCard({ robot, onClick }: { robot: Robot; onClick: () => void }) {
+  const batteryLow = robot.battery_percent <= 20
+  return (
+    <button
+      className="rounded-lg border border-border bg-card p-4 flex flex-col gap-3 text-left hover:bg-accent/30 transition-colors w-full"
+      onClick={onClick}
+    >
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <Bot className="h-5 w-5 text-muted-foreground" />
@@ -29,14 +188,15 @@ function RobotCard({ robot }: { robot: Robot }) {
       <div className="text-xs text-muted-foreground">{robot.chassis_type}</div>
 
       <div className="flex items-center gap-1 text-xs">
-        <Battery className="h-3.5 w-3.5" />
+        <Battery className={cn('h-3.5 w-3.5', batteryLow ? 'text-red-400' : '')} />
         <div className="flex-1 h-1.5 bg-secondary rounded-full overflow-hidden">
           <div
-            className={cn('h-full rounded-full transition-all', robot.battery_percent > 20 ? 'bg-green-500' : 'bg-red-500')}
+            className={cn('h-full rounded-full transition-all', batteryLow ? 'bg-red-500' : 'bg-green-500')}
             style={{ width: `${robot.battery_percent}%` }}
           />
         </div>
-        <span>{robot.battery_percent.toFixed(0)}%</span>
+        <span className={cn(batteryLow ? 'text-red-400 font-medium' : '')}>{robot.battery_percent.toFixed(0)}%</span>
+        {batteryLow && <span className="text-red-400 text-xs">⚠</span>}
       </div>
 
       {robot.current_skill_id && (
@@ -49,12 +209,16 @@ function RobotCard({ robot }: { robot: Robot }) {
       <div className="text-xs text-muted-foreground font-mono">
         ({robot.pose_x.toFixed(2)}, {robot.pose_y.toFixed(2)}) yaw {robot.pose_yaw.toFixed(2)}rad
       </div>
-    </div>
+    </button>
   )
 }
 
+// ── Fleet view ────────────────────────────────────────────────────────────────
+
 export function Fleet() {
   const { robots: liveRobots, connected } = useTelemetry()
+  const [selectedRobotId, setSelectedRobotId] = useState<string | null>(null)
+
   const { data: fetchedRobots = [] } = useQuery({
     queryKey: ['robots'],
     queryFn: api.robots.list,
@@ -71,10 +235,19 @@ export function Fleet() {
   liveRobots.forEach((r, id) => merged.set(id, { ...merged.get(id), ...r } as Robot))
   const robots = Array.from(merged.values())
 
+  const lowBatteryCount = robots.filter(r => r.battery_percent <= 20 && r.status !== 'offline').length
+
   return (
     <div className="flex flex-col gap-6 p-6">
       <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Fleet</h1>
+        <div className="flex items-center gap-3">
+          <h1 className="text-2xl font-bold">Fleet</h1>
+          {lowBatteryCount > 0 && (
+            <span className="text-xs bg-red-900 text-red-200 px-2 py-0.5 rounded-full font-medium">
+              {lowBatteryCount} low battery
+            </span>
+          )}
+        </div>
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
           {connected
             ? <><Wifi className="h-4 w-4 text-green-400" /> Live</>
@@ -106,8 +279,14 @@ export function Fleet() {
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-          {robots.map(r => <RobotCard key={r.id} robot={r} />)}
+          {robots.map(r => (
+            <RobotCard key={r.id} robot={r} onClick={() => setSelectedRobotId(r.id)} />
+          ))}
         </div>
+      )}
+
+      {selectedRobotId && (
+        <RobotModal robotId={selectedRobotId} onClose={() => setSelectedRobotId(null)} />
       )}
     </div>
   )

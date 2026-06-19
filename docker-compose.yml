@@ -35,6 +35,11 @@ services:
       SKILL_STORAGE_PATH: "/data/skills"
       FEDERATED_WINDOW_SECONDS: "60"
       FEDERATED_MIN_UPDATES: "2"
+      # Security: set API_KEY to a strong random string in production.
+      # Leave empty (dev default) to disable authentication.
+      API_KEY: ""
+      # Security: set to the dashboard origin in production, e.g. "https://swarm.example.com"
+      CORS_ALLOW_ORIGINS: "*"
     volumes:
       - skill_storage:/data/skills
     depends_on:
@@ -49,8 +54,12 @@ services:
     ports:
       - "5173:80"
     environment:
+      # Note: VITE_ vars are baked in at build time; pass them as build args
+      # or serve from nginx config for runtime configurability.
       VITE_ORCHESTRATOR_URL: "http://localhost:8080"
       VITE_WS_URL: "ws://localhost:8080"
+      # Set VITE_API_KEY to match the orchestrator API_KEY in production.
+      VITE_API_KEY: ""
     depends_on:
       - orchestrator
 

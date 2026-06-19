@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/labstack/echo/v4"
@@ -14,6 +15,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/reflection"
 
+	"github.com/tpt-swarm/swarm-orchestrator/internal/auth"
 	"github.com/tpt-swarm/swarm-orchestrator/internal/config"
 	"github.com/tpt-swarm/swarm-orchestrator/internal/db"
 	"github.com/tpt-swarm/swarm-orchestrator/internal/federated"
@@ -48,7 +50,7 @@ func main() {
 	fedUpdates := make(chan *db.ModelUpdate, 256)
 
 	// --- gRPC server ---
-	grpcSrv := grpcserver.New(database, hub, cfg.SkillStoragePath, fedUpdates)
+	grpcSrv := grpcserver.New(database, hub, cfg.SkillStoragePath, fedUpdates, cfg.P2PAddr)
 	grpcServer := grpc.NewServer()
 	pb.RegisterRobotServiceServer(grpcServer, grpcSrv)
 	pb.RegisterSkillServiceServer(grpcServer, grpcSrv)
@@ -68,7 +70,7 @@ func main() {
 	}()
 
 	// --- FedAvg aggregator ---
-	aggregator := federated.NewAggregator(database, fedUpdates)
+	aggregator := federated.NewAggregator(database, fedUpdates, cfg.SkillStoragePath)
 	go aggregator.Run()
 	log.Info().Msg("federated aggregator running")
 
@@ -85,10 +87,22 @@ func main() {
 	e := echo.New()
 	e.HideBanner = true
 	e.Use(middleware.Recover())
+
+	// CORS: restrict origins in production via CORS_ALLOW_ORIGINS env var
+	// (comma-separated list). Defaults to "*" for local dev.
+	allowOrigins := []string{"*"}
+	if raw := strings.TrimSpace(os.Getenv("CORS_ALLOW_ORIGINS")); raw != "" {
+		allowOrigins = strings.Split(raw, ",")
+		for i := range allowOrigins {
+			allowOrigins[i] = strings.TrimSpace(allowOrigins[i])
+		}
+	}
 	e.Use(middleware.CORSWithConfig(middleware.CORSConfig{
-		AllowOrigins: []string{"*"},
+		AllowOrigins: allowOrigins,
 		AllowMethods: []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"},
+		AllowHeaders: []string{"Content-Type", "X-API-Key"},
 	}))
+
 	e.Use(middleware.RequestLoggerWithConfig(middleware.RequestLoggerConfig{
 		LogURI:    true,
 		LogStatus: true,
@@ -97,6 +111,9 @@ func main() {
 			return nil
 		},
 	}))
+
+	// API key gate applied to all routes (no-op when API_KEY env var is unset).
+	e.Use(auth.APIKeyMiddleware())
 
 	fleet.NewHandler(database, hub).Register(e)
 	registry.NewHandler(database, cfg.SkillStoragePath).Register(e)

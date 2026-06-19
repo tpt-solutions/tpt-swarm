@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/labstack/echo/v4"
@@ -14,14 +15,20 @@ import (
 	"github.com/tpt-swarm/swarm-orchestrator/internal/db"
 )
 
+const maxONNXBytes = 50 << 20 // 50 MB
+
 type Handler struct {
 	db           *gorm.DB
 	storagePath  string
 }
 
 func NewHandler(database *gorm.DB, storagePath string) *Handler {
-	os.MkdirAll(storagePath, 0755)
-	return &Handler{db: database, storagePath: storagePath}
+	abs, err := filepath.Abs(storagePath)
+	if err != nil {
+		abs = storagePath
+	}
+	os.MkdirAll(abs, 0755)
+	return &Handler{db: database, storagePath: abs}
 }
 
 func (h *Handler) Register(e *echo.Echo) {
@@ -69,6 +76,11 @@ func (h *Handler) UploadSkill(c echo.Context) error {
 	skillID := db.NewID()
 	onnxDest := filepath.Join(h.storagePath, skillID+".onnx")
 
+	// Guard: reject oversized uploads before touching disk.
+	if onnxFile.Size > maxONNXBytes {
+		return echo.NewHTTPError(http.StatusRequestEntityTooLarge, "ONNX file exceeds 50 MB limit")
+	}
+
 	// Stream ONNX to disk
 	src, err := onnxFile.Open()
 	if err != nil {
@@ -80,9 +92,15 @@ func (h *Handler) UploadSkill(c echo.Context) error {
 		return echo.ErrInternalServerError
 	}
 	defer dst.Close()
-	n, err := io.Copy(dst, src)
+	// Enforce cap at copy time as well (defence-in-depth against missing Content-Length).
+	n, err := io.Copy(dst, io.LimitReader(src, maxONNXBytes+1))
 	if err != nil {
+		os.Remove(onnxDest)
 		return echo.ErrInternalServerError
+	}
+	if n > maxONNXBytes {
+		os.Remove(onnxDest)
+		return echo.NewHTTPError(http.StatusRequestEntityTooLarge, "ONNX file exceeds 50 MB limit")
 	}
 
 	name := c.FormValue("name")
@@ -134,7 +152,12 @@ func (h *Handler) DownloadSkill(c echo.Context) error {
 	if err := h.db.First(&skill, "id = ?", c.Param("id")).Error; err != nil {
 		return echo.ErrNotFound
 	}
-	return c.File(skill.ONNXPath)
+	// Ensure the resolved path is still within the skill storage directory.
+	absPath, err := filepath.Abs(skill.ONNXPath)
+	if err != nil || !strings.HasPrefix(absPath, h.storagePath) {
+		return echo.ErrForbidden
+	}
+	return c.File(absPath)
 }
 
 // DeploySkill godoc

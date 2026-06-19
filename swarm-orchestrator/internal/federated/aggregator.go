@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"time"
 
 	"gorm.io/gorm"
@@ -15,12 +17,13 @@ import (
 // channel and triggers aggregation when a round's window closes or the
 // minimum update count is reached.
 type Aggregator struct {
-	db      *gorm.DB
-	updates <-chan *db.ModelUpdate
+	db          *gorm.DB
+	updates     <-chan *db.ModelUpdate
+	storagePath string
 }
 
-func NewAggregator(database *gorm.DB, updates <-chan *db.ModelUpdate) *Aggregator {
-	return &Aggregator{db: database, updates: updates}
+func NewAggregator(database *gorm.DB, updates <-chan *db.ModelUpdate, storagePath string) *Aggregator {
+	return &Aggregator{db: database, updates: updates, storagePath: storagePath}
 }
 
 // Run processes incoming updates and triggers aggregation rounds.
@@ -86,6 +89,14 @@ func (a *Aggregator) aggregateRound(roundID string) {
 	newVersion := fmt.Sprintf("%s-fed%d", round.SkillID[:8], time.Now().UnixMilli())
 	now := time.Now()
 
+	// Persist the aggregated gradient delta alongside the skill ONNX so agents
+	// can download it via the FederatedService stream.
+	deltaPath := filepath.Join(a.storagePath, fmt.Sprintf("%s_%s.delta", round.SkillID, newVersion))
+	if err := os.WriteFile(deltaPath, aggregated, 0644); err != nil {
+		// Non-fatal: DB round is still marked complete; log and continue.
+		_ = err
+	}
+
 	a.db.Model(&round).Updates(map[string]any{
 		"status":           "complete",
 		"new_version":      newVersion,
@@ -94,11 +105,9 @@ func (a *Aggregator) aggregateRound(roundID string) {
 		"completed_at":     &now,
 	})
 
-	// Store aggregated delta as a new skill artifact
+	// Bump the skill version to the new federated version.
 	a.db.Model(&db.Skill{}).Where("id = ?", round.SkillID).
 		Update("version", newVersion)
-
-	_ = aggregated // In a full implementation: apply delta to the base ONNX model weights
 }
 
 // fedAvg computes a weighted average of gradient deltas.

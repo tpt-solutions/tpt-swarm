@@ -1,23 +1,32 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Upload, ChevronRight, Cpu } from 'lucide-react'
+import { Upload, ChevronRight, Cpu, X, Clock, Bot } from 'lucide-react'
 import { useState, useRef } from 'react'
-import { api, type Skill, type Robot } from '@/lib/api'
+import { api, type Skill, type Robot, type Deployment } from '@/lib/api'
 import { cn } from '@/lib/utils'
+
+// ── Upload form ───────────────────────────────────────────────────────────────
 
 function UploadSkillForm({ onSuccess }: { onSuccess: () => void }) {
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState('')
+  const [successMsg, setSuccessMsg] = useState('')
   const formRef = useRef<HTMLFormElement>(null)
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
     setError('')
+    setSuccessMsg('')
     setUploading(true)
     try {
       const form = new FormData(e.currentTarget)
-      await api.skills.upload(form)
-      formRef.current?.reset()
-      onSuccess()
+      const result = await api.skills.upload(form)
+      if (result?.id) {
+        setSuccessMsg(`Skill "${result.name}" v${result.version} uploaded.`)
+        formRef.current?.reset()
+        onSuccess()
+      } else {
+        setError(result?.message ?? 'Upload failed')
+      }
     } catch (err) {
       setError(String(err))
     } finally {
@@ -39,7 +48,15 @@ function UploadSkillForm({ onSuccess }: { onSuccess: () => void }) {
         </div>
       </div>
       <div className="flex flex-col gap-1">
-        <label className="text-xs text-muted-foreground">ONNX Model (.onnx)</label>
+        <label className="text-xs text-muted-foreground">Description</label>
+        <input name="description" placeholder="Optional" className="bg-secondary rounded px-3 py-1.5 text-sm border border-border" />
+      </div>
+      <div className="flex flex-col gap-1">
+        <label className="text-xs text-muted-foreground">Author</label>
+        <input name="author" placeholder="Optional" className="bg-secondary rounded px-3 py-1.5 text-sm border border-border" />
+      </div>
+      <div className="flex flex-col gap-1">
+        <label className="text-xs text-muted-foreground">ONNX Model (.onnx, max 50 MB)</label>
         <input name="onnx_model" type="file" accept=".onnx" required className="text-sm text-muted-foreground file:mr-3 file:rounded file:border-0 file:bg-secondary file:px-3 file:py-1 file:text-xs" />
       </div>
       <div className="flex flex-col gap-1">
@@ -47,6 +64,7 @@ function UploadSkillForm({ onSuccess }: { onSuccess: () => void }) {
         <input name="manifest" type="file" accept=".yaml,.yml" required className="text-sm text-muted-foreground file:mr-3 file:rounded file:border-0 file:bg-secondary file:px-3 file:py-1 file:text-xs" />
       </div>
       {error && <p className="text-xs text-red-400">{error}</p>}
+      {successMsg && <p className="text-xs text-green-400">{successMsg}</p>}
       <button
         type="submit"
         disabled={uploading}
@@ -59,15 +77,27 @@ function UploadSkillForm({ onSuccess }: { onSuccess: () => void }) {
   )
 }
 
-function DeployDialog({ skill, robots, onClose }: { skill: Skill; robots: Robot[]; onClose: () => void }) {
+// ── Deploy dialog ─────────────────────────────────────────────────────────────
+
+function DeployDialog({ skill, robots, onClose, onSuccess }: {
+  skill: Skill
+  robots: Robot[]
+  onClose: () => void
+  onSuccess: () => void
+}) {
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [deploying, setDeploying] = useState(false)
+  const [error, setError] = useState('')
 
   async function deploy() {
     setDeploying(true)
+    setError('')
     try {
       await api.skills.deploy(skill.id, Array.from(selected))
+      onSuccess()
       onClose()
+    } catch (err) {
+      setError(String(err))
     } finally {
       setDeploying(false)
     }
@@ -95,6 +125,7 @@ function DeployDialog({ skill, robots, onClose }: { skill: Skill; robots: Robot[
             </label>
           ))}
         </div>
+        {error && <p className="text-xs text-red-400">{error}</p>}
         <div className="flex gap-3 justify-end">
           <button onClick={onClose} className="px-4 py-2 rounded text-sm border border-border hover:bg-accent">Cancel</button>
           <button
@@ -110,16 +141,146 @@ function DeployDialog({ skill, robots, onClose }: { skill: Skill; robots: Robot[
   )
 }
 
+// ── Skill detail drawer ───────────────────────────────────────────────────────
+
+const DEPLOY_STATUS_COLOR: Record<string, string> = {
+  pending: 'text-yellow-400',
+  active: 'text-blue-400',
+  completed: 'text-green-400',
+  failed: 'text-red-400',
+}
+
+function SkillDrawer({ skillId, onClose, onDeploy }: {
+  skillId: string
+  onClose: () => void
+  onDeploy: (skill: Skill) => void
+}) {
+  const { data, isLoading } = useQuery({
+    queryKey: ['skill', skillId],
+    queryFn: () => api.skills.get(skillId),
+    refetchInterval: 5000,
+  })
+
+  const skill = data?.skill
+  const deployments: Deployment[] = data?.deployments ?? []
+
+  return (
+    <div
+      className="fixed inset-0 bg-black/40 flex justify-end z-40"
+      onClick={onClose}
+    >
+      <div
+        className="h-full w-full max-w-xl bg-card border-l border-border flex flex-col shadow-2xl"
+        onClick={e => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between px-6 py-4 border-b border-border">
+          <div className="flex items-center gap-3">
+            <Cpu className="h-5 w-5 text-blue-400" />
+            <div>
+              <div className="font-semibold">{skill?.name ?? '…'}</div>
+              {skill && <div className="text-xs text-muted-foreground">v{skill.version}</div>}
+            </div>
+          </div>
+          <button onClick={onClose} className="rounded-md p-1 hover:bg-accent">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {isLoading && (
+          <div className="flex-1 flex items-center justify-center text-muted-foreground">Loading…</div>
+        )}
+
+        {skill && (
+          <div className="flex-1 overflow-y-auto p-6 space-y-6">
+            {/* Meta */}
+            <section>
+              <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-3">Info</h4>
+              <dl className="grid grid-cols-2 gap-y-2 text-xs">
+                <dt className="text-muted-foreground">Author</dt>
+                <dd>{skill.author || '—'}</dd>
+                <dt className="text-muted-foreground">Description</dt>
+                <dd>{skill.description || '—'}</dd>
+                <dt className="text-muted-foreground">Size</dt>
+                <dd>{(skill.size_bytes / 1024).toFixed(1)} KB</dd>
+                <dt className="text-muted-foreground">Uploaded</dt>
+                <dd>{new Date(skill.created_at).toLocaleString()}</dd>
+                <dt className="text-muted-foreground">Skill ID</dt>
+                <dd className="font-mono truncate">{skill.id}</dd>
+              </dl>
+            </section>
+
+            {/* Manifest viewer */}
+            {skill.manifest && (
+              <section>
+                <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-3">Manifest</h4>
+                <pre className="bg-secondary rounded-lg p-4 text-xs font-mono overflow-x-auto whitespace-pre-wrap break-all text-green-300">
+                  {skill.manifest}
+                </pre>
+              </section>
+            )}
+
+            {/* Deploy button */}
+            <button
+              onClick={() => onDeploy(skill)}
+              className="w-full flex items-center justify-center gap-2 rounded bg-blue-800 text-blue-100 hover:bg-blue-700 px-4 py-2 text-sm font-medium"
+            >
+              Deploy <ChevronRight className="h-4 w-4" />
+            </button>
+
+            {/* Deployment log */}
+            <section>
+              <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-3">
+                Deployment Log ({deployments.length})
+              </h4>
+              {deployments.length === 0 ? (
+                <p className="text-xs text-muted-foreground">Not deployed to any robot yet.</p>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  {deployments.map(d => (
+                    <div key={d.id} className="flex items-center gap-3 rounded-lg border border-border bg-secondary/50 px-3 py-2 text-xs">
+                      <Bot className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                      <span className="font-mono truncate flex-1">{d.robot_id.slice(0, 16)}…</span>
+                      <span className={cn('font-medium', DEPLOY_STATUS_COLOR[d.status] ?? 'text-foreground')}>{d.status}</span>
+                      <div className="flex items-center gap-1 text-muted-foreground">
+                        <Clock className="h-3 w-3" />
+                        {new Date(d.deployed_at).toLocaleDateString()}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+// ── Skills view ───────────────────────────────────────────────────────────────
+
 export function Skills() {
   const qc = useQueryClient()
   const { data: skills = [] } = useQuery({ queryKey: ['skills'], queryFn: api.skills.list })
   const { data: robots = [] } = useQuery({ queryKey: ['robots'], queryFn: api.robots.list })
   const [deployTarget, setDeployTarget] = useState<Skill | null>(null)
+  const [drawerSkillId, setDrawerSkillId] = useState<string | null>(null)
+
+  function handleUploadSuccess() {
+    qc.invalidateQueries({ queryKey: ['skills'] })
+  }
+
+  function handleDeploySuccess() {
+    qc.invalidateQueries({ queryKey: ['skills'] })
+    qc.invalidateQueries({ queryKey: ['robots'] })
+  }
 
   return (
     <div className="flex flex-col gap-6 p-6">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">Skill Registry</h1>
+        <span className="text-sm text-muted-foreground">{skills.length} skill{skills.length !== 1 ? 's' : ''}</span>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -131,7 +292,11 @@ export function Skills() {
             </div>
           )}
           {skills.map(skill => (
-            <div key={skill.id} className="rounded-lg border border-border bg-card p-4 flex items-center gap-4">
+            <div
+              key={skill.id}
+              className="rounded-lg border border-border bg-card p-4 flex items-center gap-4 hover:bg-accent/20 transition-colors cursor-pointer"
+              onClick={() => setDrawerSkillId(skill.id)}
+            >
               <Cpu className="h-8 w-8 text-blue-400 shrink-0" />
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
@@ -142,9 +307,9 @@ export function Skills() {
                 <div className="text-xs text-muted-foreground">{(skill.size_bytes / 1024).toFixed(1)} KB · {skill.author || 'Unknown'}</div>
               </div>
               <button
-                onClick={() => setDeployTarget(skill)}
+                onClick={e => { e.stopPropagation(); setDeployTarget(skill) }}
                 className={cn(
-                  'flex items-center gap-1 rounded px-3 py-1.5 text-xs font-medium',
+                  'flex items-center gap-1 rounded px-3 py-1.5 text-xs font-medium shrink-0',
                   'bg-blue-900 text-blue-200 hover:bg-blue-800'
                 )}
               >
@@ -154,7 +319,7 @@ export function Skills() {
           ))}
         </div>
 
-        <UploadSkillForm onSuccess={() => qc.invalidateQueries({ queryKey: ['skills'] })} />
+        <UploadSkillForm onSuccess={handleUploadSuccess} />
       </div>
 
       {deployTarget && (
@@ -162,6 +327,15 @@ export function Skills() {
           skill={deployTarget}
           robots={robots}
           onClose={() => setDeployTarget(null)}
+          onSuccess={handleDeploySuccess}
+        />
+      )}
+
+      {drawerSkillId && (
+        <SkillDrawer
+          skillId={drawerSkillId}
+          onClose={() => setDrawerSkillId(null)}
+          onDeploy={skill => { setDrawerSkillId(null); setDeployTarget(skill) }}
         />
       )}
     </div>

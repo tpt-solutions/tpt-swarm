@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { Brain, Users, TrendingDown, Clock } from 'lucide-react'
+import { Brain, Users, TrendingDown, Clock, Filter } from 'lucide-react'
+import { useState } from 'react'
 import {
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
 } from 'recharts'
@@ -43,14 +44,27 @@ function RoundRow({ round }: { round: AggregationRound }) {
 }
 
 export function FederatedLearning() {
-  const { data: rounds = [] } = useQuery({
+  const [skillFilter, setSkillFilter] = useState('')
+
+  const { data: allRounds = [] } = useQuery({
     queryKey: ['fed-rounds'],
     queryFn: () => api.federated.rounds(),
     refetchInterval: 5000,
   })
+
+  const { data: skills = [] } = useQuery({
+    queryKey: ['skills'],
+    queryFn: api.skills.list,
+  })
+
   const { p2pPeerCount } = useTelemetry()
 
-  // Build loss chart data from completed rounds
+  // Apply skill filter
+  const rounds = skillFilter
+    ? allRounds.filter(r => r.skill_id === skillFilter)
+    : allRounds
+
+  // Build loss chart data from completed rounds (most recent first from API → reverse for chart)
   const chartData = rounds
     .filter(r => r.status === 'complete' && r.aggregate_loss > 0)
     .slice(0, 30)
@@ -66,16 +80,33 @@ export function FederatedLearning() {
 
   return (
     <div className="flex flex-col gap-6 p-6">
-      <h1 className="text-2xl font-bold">Federated Learning</h1>
+      <div className="flex items-center justify-between">
+        <h1 className="text-2xl font-bold">Federated Learning</h1>
+
+        {/* Per-skill filter */}
+        <div className="flex items-center gap-2">
+          <Filter className="h-4 w-4 text-muted-foreground" />
+          <select
+            value={skillFilter}
+            onChange={e => setSkillFilter(e.target.value)}
+            className="bg-secondary border border-border rounded px-3 py-1.5 text-sm text-foreground"
+          >
+            <option value="">All skills</option>
+            {skills.map(s => (
+              <option key={s.id} value={s.id}>{s.name} v{s.version}</option>
+            ))}
+          </select>
+        </div>
+      </div>
 
       {/* Stats */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
         {[
-          { label: 'Total Rounds', value: totalRounds, icon: Brain },
-          { label: 'Completed', value: completedRounds, icon: Brain, color: 'text-green-400' },
-          { label: 'Active', value: activeRounds, icon: Brain, color: 'text-yellow-400' },
-          { label: 'Avg Contributors', value: avgContributors, icon: Users, color: 'text-blue-400' },
-          { label: 'P2P Peers', value: p2pPeerCount, icon: Users, color: 'text-purple-400' },
+          { label: 'Total Rounds', value: totalRounds, color: undefined },
+          { label: 'Completed', value: completedRounds, color: 'text-green-400' },
+          { label: 'Active', value: activeRounds, color: 'text-yellow-400' },
+          { label: 'Avg Contributors', value: avgContributors, color: 'text-blue-400' },
+          { label: 'P2P Peers', value: p2pPeerCount, color: 'text-purple-400' },
         ].map(({ label, value, color }) => (
           <div key={label} className="rounded-lg border border-border bg-card p-4 text-center">
             <div className={cn('text-3xl font-bold', color ?? 'text-foreground')}>{value}</div>
@@ -87,7 +118,14 @@ export function FederatedLearning() {
       {/* Loss chart */}
       {chartData.length > 1 && (
         <div className="rounded-lg border border-border bg-card p-5">
-          <h3 className="font-semibold mb-4">Aggregate Loss over Rounds</h3>
+          <h3 className="font-semibold mb-4">
+            Aggregate Loss over Rounds
+            {skillFilter && skills.find(s => s.id === skillFilter) && (
+              <span className="ml-2 text-sm font-normal text-muted-foreground">
+                — {skills.find(s => s.id === skillFilter)!.name}
+              </span>
+            )}
+          </h3>
           <ResponsiveContainer width="100%" height={200}>
             <AreaChart data={chartData}>
               <defs>
@@ -111,11 +149,14 @@ export function FederatedLearning() {
 
       {/* Round list */}
       <div className="flex flex-col gap-2">
-        <h3 className="font-semibold">Aggregation Rounds</h3>
+        <h3 className="font-semibold">
+          Aggregation Rounds
+          {skillFilter && <span className="text-sm font-normal text-muted-foreground ml-2">(filtered)</span>}
+        </h3>
         {rounds.length === 0 && (
           <div className="text-center py-12 text-muted-foreground">
             <Brain className="mx-auto h-12 w-12 mb-3 opacity-30" />
-            <p>No aggregation rounds yet. Deploy a skill and let robots train.</p>
+            <p>{skillFilter ? 'No rounds for this skill yet.' : 'No aggregation rounds yet. Deploy a skill and let robots train.'}</p>
           </div>
         )}
         {rounds.map(r => <RoundRow key={r.id} round={r} />)}
