@@ -6,12 +6,13 @@ use proto_gen::{
     federated_service_client::FederatedServiceClient,
     robot_service_client::RobotServiceClient,
     skill_service_client::SkillServiceClient,
-    HeartbeatRequest, RegisterRequest,
+    DeployAck, HeartbeatRequest, RegisterRequest, SkillExecutionResult,
 };
 use ros2_bridge::{adapter::RobotAdapter, bridge::Ros2Bridge, differential_drive::DifferentialDriveAdapter};
 use skill_executor::{manifest::SkillManifest, SkillExecutor};
 use fed_client::FederatedClient;
 use p2p::SwarmGossipClient;
+use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 use tokio::time::{interval, Duration};
@@ -81,7 +82,7 @@ async fn main() -> Result<()> {
     info!(%robot_id, "registered with orchestrator");
 
     // --- Federated learning client ---
-    let _fed_client = FederatedClient::new(
+    let fed_client = FederatedClient::new(
         &robot_id,
         fed_grpc,
         std::path::PathBuf::from(&cfg.skill_cache_dir),
@@ -127,7 +128,8 @@ async fn main() -> Result<()> {
                                 if let Some(cmd) = resp.command {
                                     drop(skill_guard);
                                     handle_orchestrator_command(
-                                        cmd, &robot_id, &cfg.skill_cache_dir,
+                                        cmd, &robot_id, &cfg.orchestrator_http_addr,
+                                        &cfg.skill_cache_dir,
                                         &skill_client, &current_skill_id,
                                         &current_executor, adapter.clone(),
                                     ).await;
@@ -142,7 +144,14 @@ async fn main() -> Result<()> {
 
             Some(update) = p2p_rx.recv() => {
                 info!(skill_id = %update.skill_id, from = %update.robot_id, "P2P model update received");
-                // fed_client.apply_p2p_update(&update) — wired up in a future iteration
+                if let Err(e) = fed_client.apply_p2p_update(
+                    &update.skill_id,
+                    &update.robot_id,
+                    &update.update_id,
+                    &update.gradient_delta_b64,
+                ).await {
+                    warn!(error = %e, "P2P model update apply failed");
+                }
             }
 
             _ = &mut shutdown => {
@@ -158,9 +167,35 @@ async fn main() -> Result<()> {
     Ok(())
 }
 
+/// Fetch deploy-time params from the orchestrator REST API.
+/// Returns an empty map if unavailable (graceful degradation).
+async fn fetch_deploy_params(
+    http_base: &str,
+    robot_id: &str,
+) -> HashMap<String, String> {
+    let url = format!("{}/api/v1/robots/{}/pending-deploy", http_base, robot_id);
+    match reqwest::get(&url).await {
+        Ok(resp) => {
+            if let Ok(body) = resp.json::<serde_json::Value>().await {
+                if let Some(params_val) = body.get("params") {
+                    if let Ok(params) = serde_json::from_value::<HashMap<String, String>>(params_val.clone()) {
+                        return params;
+                    }
+                }
+            }
+            HashMap::new()
+        }
+        Err(e) => {
+            warn!(error = %e, "could not fetch deploy params — proceeding with empty params");
+            HashMap::new()
+        }
+    }
+}
+
 async fn handle_orchestrator_command(
     cmd: proto_gen::heartbeat_response::Command,
     robot_id: &str,
+    orchestrator_http_addr: &str,
     skill_cache_dir: &str,
     skill_client: &SkillServiceClient<Channel>,
     current_skill_id: &Arc<RwLock<Option<String>>>,
@@ -171,7 +206,8 @@ async fn handle_orchestrator_command(
     match cmd {
         Command::DeploySkillId(skill_id) => {
             info!(%skill_id, "orchestrator requested skill deploy");
-            match deploy_skill(&skill_id, robot_id, skill_cache_dir, skill_client, current_executor, adapter).await {
+            let params = fetch_deploy_params(orchestrator_http_addr, robot_id).await;
+            match deploy_skill(&skill_id, robot_id, skill_cache_dir, skill_client, current_executor, adapter, params).await {
                 Ok(()) => *current_skill_id.write().await = Some(skill_id),
                 Err(e) => error!(error = %e, "skill deploy failed"),
             }
@@ -193,6 +229,7 @@ async fn deploy_skill(
     skill_client: &SkillServiceClient<Channel>,
     current_executor: &Arc<RwLock<Option<Arc<SkillExecutor>>>>,
     adapter: Arc<dyn RobotAdapter>,
+    params: HashMap<String, String>,
 ) -> Result<()> {
     // Stop current skill
     if let Some(exec) = current_executor.read().await.as_ref() {
@@ -212,13 +249,31 @@ async fn deploy_skill(
 
     let onnx_path = std::path::PathBuf::from(skill_cache_dir).join(format!("{}.onnx", skill_id));
     let manifest_path = std::path::PathBuf::from(skill_cache_dir).join(format!("{}.yaml", skill_id));
-    let mut onnx_bytes = Vec::new();
 
-    while let Some(chunk) = stream.message().await? {
-        onnx_bytes.extend_from_slice(&chunk.data);
+    // Stream ONNX chunks to a temp file then atomically rename (BUG-4)
+    let tmp_path = std::path::PathBuf::from(skill_cache_dir).join(format!("{}.onnx.tmp", skill_id));
+    {
+        use tokio::io::AsyncWriteExt;
+        let mut tmp_file = tokio::fs::File::create(&tmp_path).await?;
+        let mut total_bytes = 0usize;
+        while let Some(chunk) = stream.message().await? {
+            tmp_file.write_all(&chunk.data).await?;
+            total_bytes += chunk.data.len();
+        }
+        tmp_file.flush().await?;
+        info!(%skill_id, bytes = total_bytes, "ONNX model downloaded");
     }
-    tokio::fs::write(&onnx_path, &onnx_bytes).await?;
-    info!(%skill_id, bytes = onnx_bytes.len(), "ONNX model downloaded");
+    tokio::fs::rename(&tmp_path, &onnx_path).await?;
+
+    // Acknowledge successful deployment to orchestrator (BUG-2)
+    skill_client.clone()
+        .acknowledge_deploy(DeployAck {
+            skill_id: skill_id.to_string(),
+            success: true,
+            error_message: String::new(),
+        })
+        .await
+        .ok();
 
     let manifest = SkillManifest::from_file(&manifest_path).unwrap_or_else(|_| SkillManifest {
         name: skill_id.to_string(),
@@ -232,12 +287,30 @@ async fn deploy_skill(
         author: String::new(),
     });
 
-    let executor = Arc::new(SkillExecutor::new(onnx_path, manifest)?);
+    let executor = Arc::new(SkillExecutor::new_with_params(onnx_path, manifest, params)?);
     let exec_clone = executor.clone();
+    let skill_client_clone = skill_client.clone();
+    let skill_id_clone = skill_id.to_string();
+    let robot_id_clone = robot_id.to_string();
     tokio::spawn(async move {
-        if let Err(e) = exec_clone.run(adapter).await {
+        let start = std::time::Instant::now();
+        let result = exec_clone.run(adapter).await;
+        if let Err(ref e) = result {
             error!(error = %e, "skill executor error");
         }
+        // Report execution result to orchestrator (BUG-2)
+        let duration_seconds = start.elapsed().as_secs_f32();
+        let success = result.is_ok();
+        skill_client_clone
+            .report_execution(SkillExecutionResult {
+                skill_id: skill_id_clone,
+                robot_id: robot_id_clone,
+                success,
+                duration_seconds,
+                timestamp_ms: chrono::Utc::now().timestamp_millis(),
+            })
+            .await
+            .ok();
     });
     *current_executor.write().await = Some(executor);
     Ok(())

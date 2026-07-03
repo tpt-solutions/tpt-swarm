@@ -15,15 +15,19 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/reflection"
 
+	"github.com/tpt-swarm/swarm-orchestrator/internal/anomaly"
 	"github.com/tpt-swarm/swarm-orchestrator/internal/auth"
 	"github.com/tpt-swarm/swarm-orchestrator/internal/config"
 	"github.com/tpt-swarm/swarm-orchestrator/internal/db"
 	"github.com/tpt-swarm/swarm-orchestrator/internal/federated"
 	"github.com/tpt-swarm/swarm-orchestrator/internal/fleet"
 	"github.com/tpt-swarm/swarm-orchestrator/internal/grpcserver"
+	"github.com/tpt-swarm/swarm-orchestrator/internal/llm"
+	"github.com/tpt-swarm/swarm-orchestrator/internal/mission"
 	"github.com/tpt-swarm/swarm-orchestrator/internal/p2p"
 	"github.com/tpt-swarm/swarm-orchestrator/internal/registry"
 	"github.com/tpt-swarm/swarm-orchestrator/internal/sim"
+	"github.com/tpt-swarm/swarm-orchestrator/internal/taskqueue"
 	"github.com/tpt-swarm/swarm-orchestrator/internal/ws"
 	pb "github.com/tpt-swarm/swarm-orchestrator/proto/gen"
 )
@@ -42,6 +46,27 @@ func main() {
 		log.Fatal().Err(err).Msg("database connection failed")
 	}
 	log.Info().Msg("database connected")
+	sqlDB, _ := database.DB() // used by health endpoints
+
+	// Migrate out-of-package models (taskqueue, mission).
+	if err := database.AutoMigrate(
+		&taskqueue.Task{},
+		&mission.Mission{},
+		&mission.MissionStep{},
+	); err != nil {
+		log.Fatal().Err(err).Msg("extended migration failed")
+	}
+
+	// --- LLM client (optional) ---
+	llmClient, err := llm.NewFromEnv()
+	if err != nil {
+		log.Warn().Err(err).Msg("LLM provider configuration error — missions disabled")
+	} else if llmClient != nil {
+		log.Info().Str("provider", llmClient.Provider()).Str("model", llmClient.Model()).Msg("LLM client ready")
+	}
+
+	// Wire LLM into aggregator for FL insight, then start
+	go aggregator.WithLLM(llmClient).Run()
 
 	// --- WebSocket hub ---
 	hub := ws.NewHub()
@@ -69,10 +94,12 @@ func main() {
 		}
 	}()
 
-	// --- FedAvg aggregator ---
+	// --- FedAvg aggregator (LLM wired after client is created below) ---
 	aggregator := federated.NewAggregator(database, fedUpdates, cfg.SkillStoragePath)
-	go aggregator.Run()
 	log.Info().Msg("federated aggregator running")
+
+	// --- Anomaly monitor ---
+	go anomaly.NewMonitor(database, hub).Run(ctx)
 
 	// --- P2P gossip server ---
 	p2pSrv, err := p2p.NewServer(ctx, cfg.P2PAddr)
@@ -119,9 +146,23 @@ func main() {
 	registry.NewHandler(database, cfg.SkillStoragePath).Register(e)
 	federated.NewHandler(database).Register(e)
 	sim.NewHandler().Register(e)
+	taskqueue.NewHandler(database).Register(e)
+	mission.NewHandler(database, llmClient).Register(e)
 
 	e.GET("/health", func(c echo.Context) error {
 		return c.JSON(200, map[string]string{"status": "ok"})
+	})
+	e.GET("/healthz", func(c echo.Context) error {
+		if err := sqlDB.PingContext(c.Request().Context()); err != nil {
+			return c.JSON(503, map[string]string{"status": "degraded", "reason": "database"})
+		}
+		return c.JSON(200, map[string]string{"status": "ok"})
+	})
+	e.GET("/readyz", func(c echo.Context) error {
+		if err := sqlDB.PingContext(c.Request().Context()); err != nil {
+			return c.JSON(503, map[string]string{"status": "not_ready"})
+		}
+		return c.JSON(200, map[string]string{"status": "ready"})
 	})
 
 	go func() {

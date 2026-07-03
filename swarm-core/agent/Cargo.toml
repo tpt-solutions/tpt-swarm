@@ -30,6 +30,8 @@ fed-client     = { path = "../fed-client" }
 p2p            = { path = "../p2p" }
 
 libp2p = { version = "0.53", features = ["tokio", "tcp", "noise", "yamux", "gossipsub", "identify", "mdns", "macros"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde_json = { workspace = true }
 
 [features]
 ros2 = ["ros2-bridge/ros2"]

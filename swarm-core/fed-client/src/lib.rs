@@ -69,6 +69,33 @@ impl FederatedClient {
         Ok(response.aggregation_round_id)
     }
 
+    /// Apply a P2P gradient delta received from a peer robot to the local skill cache.
+    pub async fn apply_p2p_update(
+        &self,
+        skill_id: &str,
+        robot_id: &str,
+        update_id: &str,
+        gradient_delta_b64: &str,
+    ) -> Result<()> {
+        use base64::Engine as _;
+        let delta = base64::engine::general_purpose::STANDARD
+            .decode(gradient_delta_b64)
+            .context("decoding P2P gradient delta")?;
+        let path = self.skill_cache_dir.join(
+            format!("{}_p2p_{}.delta", skill_id, update_id)
+        );
+        tokio::fs::write(&path, &delta)
+            .await
+            .context("writing P2P delta to cache")?;
+        info!(
+            skill_id,
+            from = robot_id,
+            bytes = delta.len(),
+            "P2P model delta applied to skill cache"
+        );
+        Ok(())
+    }
+
     /// Stream aggregated model updates from the orchestrator and apply them
     /// to the local skill cache.
     pub async fn watch_aggregated_updates(

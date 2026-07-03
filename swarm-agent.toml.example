@@ -1,0 +1,26 @@
+# SwarmOS agent configuration
+# Copy to swarm-agent.toml and adjust for your robot.
+
+# gRPC address of the SwarmOS orchestrator
+orchestrator_addr = "http://localhost:9090"
+
+# HTTP REST address of the SwarmOS orchestrator (used to fetch deploy-time skill parameters)
+orchestrator_http_addr = "http://localhost:8080"
+
+# Optional fixed robot ID. Leave empty to let the orchestrator assign one.
+# robot_id = "my-robot-001"
+
+# ROS2 namespace for this robot's topics (e.g. /robot0/cmd_vel)
+ros2_namespace = "robot"
+
+# Directory where downloaded ONNX models are cached
+skill_cache_dir = "/tmp/swarm-skills"
+
+# libp2p listen address for P2P model gossip
+p2p_listen_addr = "/ip4/0.0.0.0/tcp/0"
+
+# Bootstrap peers for P2P (optional; the orchestrator provides its address on registration)
+# p2p_bootstrap_peers = ["/ip4/192.168.1.100/tcp/4001/p2p/QmXxx..."]
+
+# Heartbeat interval in milliseconds (default: 500)
+heartbeat_interval_ms = 500

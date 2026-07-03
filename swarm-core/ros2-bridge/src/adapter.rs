@@ -40,6 +40,13 @@ pub trait RobotAdapter: Send + Sync + 'static {
     /// Write an ActionCommand back to ROS2 (cmd_vel, joint commands, etc.)
     async fn apply_action(&self, cmd: ActionCommand) -> Result<()>;
 
+    /// Capture a single compressed JPEG frame from the robot's primary camera.
+    /// Returns `None` if this chassis has no camera or the image is unavailable.
+    /// The default implementation returns `None` (sensor-only robots).
+    async fn capture_image(&self) -> Option<Vec<u8>> {
+        None
+    }
+
     /// Build the proto RobotState for heartbeat reporting.
     async fn robot_state(&self, robot_id: &str, skill_id: Option<&str>) -> Result<RobotState> {
         let obs = self.poll_state().await?;

@@ -3,6 +3,8 @@ package registry
 import (
 	"fmt"
 	"io"
+	"math"
+	"math/rand"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -38,6 +40,8 @@ func (h *Handler) Register(e *echo.Echo) {
 	v1.GET("/skills/:id", h.GetSkill)
 	v1.GET("/skills/:id/download", h.DownloadSkill)
 	v1.POST("/skills/:id/deploy", h.DeploySkill)
+	// Agent fetches deploy params via REST (avoids proto changes for param delivery)
+	v1.GET("/robots/:robot_id/pending-deploy", h.PendingDeployParams)
 }
 
 // ListSkills godoc
@@ -169,11 +173,27 @@ func (h *Handler) DeploySkill(c echo.Context) error {
 	}
 
 	var body struct {
-		RobotIDs []string `json:"robot_ids"`
+		RobotIDs          []string          `json:"robot_ids"`
+		RolloutPercentage int               `json:"rollout_percentage"`
+		Params            map[string]string `json:"params"`
 	}
 	if err := c.Bind(&body); err != nil {
 		return echo.ErrBadRequest
 	}
+
+	// Canary rollout: randomly subsample robots when a partial rollout is requested.
+	if body.RolloutPercentage > 0 && body.RolloutPercentage < 100 && len(body.RobotIDs) > 1 {
+		rand.Shuffle(len(body.RobotIDs), func(i, j int) {
+			body.RobotIDs[i], body.RobotIDs[j] = body.RobotIDs[j], body.RobotIDs[i]
+		})
+		n := int(math.Ceil(float64(len(body.RobotIDs)) * float64(body.RolloutPercentage) / 100.0))
+		if n < 1 {
+			n = 1
+		}
+		body.RobotIDs = body.RobotIDs[:n]
+	}
+
+	params := db.StringMap(body.Params)
 
 	var deployments []db.Deployment
 	for _, robotID := range body.RobotIDs {
@@ -182,6 +202,7 @@ func (h *Handler) DeploySkill(c echo.Context) error {
 			SkillID:    skill.ID,
 			RobotID:    robotID,
 			Status:     "pending",
+			Params:     params,
 			DeployedAt: time.Now(),
 			UpdatedAt:  time.Now(),
 		}
@@ -195,5 +216,27 @@ func (h *Handler) DeploySkill(c echo.Context) error {
 	return c.JSON(http.StatusOK, map[string]any{
 		"deployments": deployments,
 		"skill_id":    skill.ID,
+	})
+}
+
+// PendingDeployParams godoc
+// GET /api/v1/robots/:robot_id/pending-deploy
+// Called by agents to fetch the params for their current pending deployment
+// without requiring proto changes to the heartbeat command message.
+func (h *Handler) PendingDeployParams(c echo.Context) error {
+	robotID := c.Param("robot_id")
+	var dep db.Deployment
+	if err := h.db.
+		Where("robot_id = ? AND status = 'pending'", robotID).
+		Order("deployed_at DESC").
+		First(&dep).Error; err != nil {
+		return c.JSON(http.StatusOK, map[string]any{
+			"skill_id": "",
+			"params":   map[string]string{},
+		})
+	}
+	return c.JSON(http.StatusOK, map[string]any{
+		"skill_id": dep.SkillID,
+		"params":   dep.Params,
 	})
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/tpt-swarm/swarm-orchestrator/internal/db"
 	"github.com/tpt-swarm/swarm-orchestrator/internal/federated"
+	"github.com/tpt-swarm/swarm-orchestrator/internal/taskqueue"
 	"github.com/tpt-swarm/swarm-orchestrator/internal/ws"
 	pb "github.com/tpt-swarm/swarm-orchestrator/proto/gen"
 )
@@ -97,12 +98,30 @@ func (s *Server) Heartbeat(ctx context.Context, req *pb.HeartbeatRequest) (*pb.H
 	// Broadcast telemetry to dashboard WebSocket clients
 	s.hub.Broadcast(map[string]any{"type": "robot_state", "data": state})
 
+	// When a robot becomes idle with no pending work, try the task queue.
+	if robotStatusStr(state.Status) == "idle" && state.CurrentSkillId == "" {
+		taskqueue.DequeueNext(s.db, state.RobotId)
+	}
+
 	// Check if orchestrator has a pending skill deploy for this robot
 	resp := &pb.HeartbeatResponse{Acknowledged: true}
 	var robot db.Robot
 	if err := s.db.First(&robot, "id = ?", state.RobotId).Error; err == nil {
 		if strings.HasPrefix(robot.CurrentSkill, "pending:") {
 			skillID := strings.TrimPrefix(robot.CurrentSkill, "pending:")
+
+			// Hardware compatibility gate: reject before streaming ONNX to agent.
+			var skill db.Skill
+			if err := s.db.First(&skill, "id = ?", skillID).Error; err == nil {
+				if !federated.SkillMatchesRobot(skill, robot) {
+					s.db.Model(&db.Deployment{}).
+						Where("skill_id = ? AND robot_id = ? AND status = ?", skillID, state.RobotId, "pending").
+						Update("status", "failed")
+					s.db.Model(&robot).Update("current_skill", "")
+					return resp, nil
+				}
+			}
+
 			resp.Command = &pb.HeartbeatResponse_DeploySkillId{DeploySkillId: skillID}
 			s.db.Model(&robot).Update("current_skill", skillID)
 		}
@@ -191,6 +210,7 @@ func (s *Server) ReportExecution(ctx context.Context, result *pb.SkillExecutionR
 	s.db.Model(&db.Deployment{}).
 		Where("skill_id = ? AND robot_id = ? AND status = ?", result.SkillId, result.RobotId, "active").
 		Update("status", depStatus)
+	taskqueue.CompleteTask(s.db, result.RobotId, result.SkillId, result.Success)
 	return &pb.DeployAck{SkillId: result.SkillId, Success: true}, nil
 }
 
@@ -345,6 +365,80 @@ func (s *Server) StreamAggregatedUpdates(req *pb.GetAggregatedUpdateRequest, str
 				return err
 			}
 		}
+	}
+}
+
+// ── FleetService ──────────────────────────────────────────────────────────────
+
+func (s *Server) GetFleetStatus(ctx context.Context, _ *pb.FleetStatusRequest) (*pb.FleetStatus, error) {
+	var robots []db.Robot
+	s.db.Find(&robots)
+
+	fs := &pb.FleetStatus{TimestampMs: time.Now().UnixMilli()}
+	now := time.Now()
+	for _, r := range robots {
+		fs.TotalRobots++
+		if r.IsSimulated {
+			fs.SimulatedRobots++
+		}
+		if now.Sub(r.LastSeen) <= 10*time.Second {
+			fs.OnlineRobots++
+			switch r.Status {
+			case "idle":
+				fs.IdleRobots++
+			case "executing_skill":
+				fs.ExecutingRobots++
+			case "error":
+				fs.ErrorRobots++
+			}
+		}
+	}
+	return fs, nil
+}
+
+func (s *Server) BroadcastCommand(ctx context.Context, cmd *pb.FleetCommand) (*pb.FleetCommandResponse, error) {
+	var affected int64
+	switch cmd.Type {
+	case pb.FleetCommandType_FLEET_CMD_EMERGENCY_STOP, pb.FleetCommandType_FLEET_CMD_STOP_ALL:
+		s.db.Model(&db.Deployment{}).Where("status = ?", "active").Update("status", "failed")
+		s.db.Model(&db.Robot{}).Where("status = ?", "executing_skill").Count(&affected)
+		s.db.Model(&db.Robot{}).Where("status = ?", "executing_skill").
+			Updates(map[string]any{"status": "idle", "current_skill": ""})
+	}
+	return &pb.FleetCommandResponse{
+		CommandId:          cmd.CommandId,
+		RobotsAcknowledged: int32(affected),
+	}, nil
+}
+
+// GetAggregationRound returns the most recent aggregation round for the given skill.
+func (s *Server) GetAggregationRound(ctx context.Context, req *pb.GetAggregationRoundRequest) (*pb.AggregationRound, error) {
+	var round db.AggregationRound
+	if err := s.db.Where("skill_id = ?", req.SkillId).
+		Order("window_open_at DESC").First(&round).Error; err != nil {
+		return nil, status.Errorf(codes.NotFound, "no round for skill %s", req.SkillId)
+	}
+	return &pb.AggregationRound{
+		RoundId:         round.ID,
+		SkillId:         round.SkillID,
+		UpdatesReceived: int32(round.UpdatesReceived),
+		UpdatesRequired: int32(round.UpdatesRequired),
+		WindowOpenMs:    round.WindowOpenAt.UnixMilli(),
+		WindowCloseMs:   round.WindowCloseAt.UnixMilli(),
+		Status:          roundStatusProto(round.Status),
+	}, nil
+}
+
+func roundStatusProto(s string) pb.AggregationRoundStatus {
+	switch s {
+	case "aggregating":
+		return pb.AggregationRoundStatus_ROUND_AGGREGATING
+	case "complete":
+		return pb.AggregationRoundStatus_ROUND_COMPLETE
+	case "failed":
+		return pb.AggregationRoundStatus_ROUND_FAILED
+	default:
+		return pb.AggregationRoundStatus_ROUND_COLLECTING
 	}
 }
 

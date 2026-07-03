@@ -1,8 +1,40 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Upload, ChevronRight, Cpu, X, Clock, Bot } from 'lucide-react'
-import { useState, useRef } from 'react'
+import { useState, useRef, useMemo } from 'react'
 import { api, type Skill, type Robot, type Deployment } from '@/lib/api'
 import { cn } from '@/lib/utils'
+
+interface ParamSpec {
+  name: string
+  param_type?: string
+  default_value?: string
+  description?: string
+  required?: boolean
+}
+
+function parseParamsSchema(manifestRaw: string): ParamSpec[] {
+  try {
+    // minimal YAML parser for params_schema array — works for simple key: value YAML
+    const match = manifestRaw.match(/params_schema:\s*\n((?:\s+-[\s\S]*?)*)(?=\n\w|\s*$)/m)
+    if (!match) return []
+    // split items and extract name/param_type/default_value/description/required
+    return match[1].split(/\n\s+-\s+/).filter(Boolean).map(block => {
+      const get = (key: string) => {
+        const m = block.match(new RegExp(`${key}:\\s*(.+)`))
+        return m ? m[1].trim() : ''
+      }
+      return {
+        name: get('name') || block.split('\n')[0].trim(),
+        param_type: get('param_type') || 'string',
+        default_value: get('default_value'),
+        description: get('description'),
+        required: get('required') === 'true',
+      }
+    }).filter(p => p.name)
+  } catch {
+    return []
+  }
+}
 
 // ── Upload form ───────────────────────────────────────────────────────────────
 
@@ -88,12 +120,24 @@ function DeployDialog({ skill, robots, onClose, onSuccess }: {
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [deploying, setDeploying] = useState(false)
   const [error, setError] = useState('')
+  const [rolloutPct, setRolloutPct] = useState(100)
+
+  const paramsSchema = useMemo(() => parseParamsSchema(skill.manifest ?? ''), [skill.manifest])
+  const [paramValues, setParamValues] = useState<Record<string, string>>(() =>
+    Object.fromEntries(paramsSchema.map(p => [p.name, p.default_value ?? '']))
+  )
+
+  const effectiveCount = selected.size === 0
+    ? 0
+    : rolloutPct >= 100
+    ? selected.size
+    : Math.max(1, Math.ceil(selected.size * rolloutPct / 100))
 
   async function deploy() {
     setDeploying(true)
     setError('')
     try {
-      await api.skills.deploy(skill.id, Array.from(selected))
+      await api.skills.deploy(skill.id, Array.from(selected), rolloutPct, paramValues)
       onSuccess()
       onClose()
     } catch (err) {
@@ -107,7 +151,7 @@ function DeployDialog({ skill, robots, onClose, onSuccess }: {
     <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50" onClick={onClose}>
       <div className="rounded-lg border border-border bg-card p-6 w-96 flex flex-col gap-4" onClick={e => e.stopPropagation()}>
         <h3 className="font-semibold">Deploy <span className="text-blue-400">{skill.name} v{skill.version}</span></h3>
-        <div className="flex flex-col gap-2 max-h-64 overflow-y-auto">
+        <div className="flex flex-col gap-2 max-h-48 overflow-y-auto">
           {robots.length === 0 && <p className="text-sm text-muted-foreground">No robots available.</p>}
           {robots.map(r => (
             <label key={r.id} className="flex items-center gap-3 rounded p-2 hover:bg-accent cursor-pointer">
@@ -125,6 +169,60 @@ function DeployDialog({ skill, robots, onClose, onSuccess }: {
             </label>
           ))}
         </div>
+
+        {/* Skill parameters (from manifest params_schema) */}
+        {paramsSchema.length > 0 && (
+          <div className="flex flex-col gap-2">
+            <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Skill Parameters</p>
+            {paramsSchema.map(spec => (
+              <div key={spec.name} className="flex flex-col gap-1">
+                <label className="text-xs flex items-center gap-1">
+                  <span className="text-foreground">{spec.name}</span>
+                  {spec.required && <span className="text-red-400">*</span>}
+                  {spec.description && (
+                    <span className="text-muted-foreground">— {spec.description}</span>
+                  )}
+                </label>
+                <input
+                  type={spec.param_type === 'int' || spec.param_type === 'float' ? 'number' : 'text'}
+                  value={paramValues[spec.name] ?? ''}
+                  placeholder={spec.default_value || spec.name}
+                  onChange={e => setParamValues(v => ({ ...v, [spec.name]: e.target.value }))}
+                  className="bg-secondary rounded px-2 py-1 text-sm border border-border"
+                />
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Canary rollout slider */}
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between text-xs">
+            <span className="text-muted-foreground">Rollout percentage</span>
+            <span className={cn('font-medium tabular-nums', rolloutPct < 100 ? 'text-yellow-400' : 'text-green-400')}>
+              {rolloutPct}%
+              {selected.size > 0 && rolloutPct < 100 && (
+                <span className="text-muted-foreground font-normal ml-1">
+                  → {effectiveCount} of {selected.size} robot{selected.size !== 1 ? 's' : ''}
+                </span>
+              )}
+            </span>
+          </div>
+          <input
+            type="range"
+            min={1}
+            max={100}
+            value={rolloutPct}
+            onChange={e => setRolloutPct(Number(e.target.value))}
+            className="w-full accent-blue-500 h-1.5"
+          />
+          {rolloutPct < 100 && (
+            <p className="text-xs text-yellow-400/80">
+              Canary — orchestrator will randomly select {rolloutPct}% of chosen robots.
+            </p>
+          )}
+        </div>
+
         {error && <p className="text-xs text-red-400">{error}</p>}
         <div className="flex gap-3 justify-end">
           <button onClick={onClose} className="px-4 py-2 rounded text-sm border border-border hover:bg-accent">Cancel</button>
@@ -133,7 +231,11 @@ function DeployDialog({ skill, robots, onClose, onSuccess }: {
             disabled={selected.size === 0 || deploying}
             className="px-4 py-2 rounded bg-primary text-primary-foreground text-sm disabled:opacity-50"
           >
-            {deploying ? 'Deploying…' : `Deploy to ${selected.size} robot${selected.size !== 1 ? 's' : ''}`}
+            {deploying
+              ? 'Deploying…'
+              : rolloutPct < 100
+              ? `Deploy to ~${effectiveCount} of ${selected.size} robot${selected.size !== 1 ? 's' : ''}`
+              : `Deploy to ${selected.size} robot${selected.size !== 1 ? 's' : ''}`}
           </button>
         </div>
       </div>

@@ -1,0 +1,12 @@
+FROM golang:1.22-alpine AS builder
+WORKDIR /build
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go build -o mock-agent ./tools/mock-agent/
+
+FROM alpine:3.20
+WORKDIR /app
+COPY --from=builder /build/mock-agent .
+ENV ORCHESTRATOR_ADDR="orchestrator:9090" ROBOT_COUNT="3" CHASSIS_TYPE="generic_biped"
+ENTRYPOINT ["sh", "-c", "./mock-agent --orchestrator $ORCHESTRATOR_ADDR --count $ROBOT_COUNT --chassis $CHASSIS_TYPE"]

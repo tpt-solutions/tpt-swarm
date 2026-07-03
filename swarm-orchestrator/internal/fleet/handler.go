@@ -1,9 +1,12 @@
 package fleet
 
 import (
+	"crypto/rand"
+	"encoding/base64"
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -13,6 +16,9 @@ import (
 	"github.com/tpt-swarm/swarm-orchestrator/internal/db"
 	"github.com/tpt-swarm/swarm-orchestrator/internal/ws"
 )
+
+// activeTickets stores short-lived WebSocket auth tokens: token → expiry time.
+var activeTickets sync.Map
 
 var upgrader = websocket.Upgrader{
 	// Allow origins listed in CORS_ALLOW_ORIGINS; fall back to permissive in dev.
@@ -43,10 +49,71 @@ func NewHandler(database *gorm.DB, hub *ws.Hub) *Handler {
 func (h *Handler) Register(e *echo.Echo) {
 	v1 := e.Group("/api/v1")
 	v1.GET("/robots", h.ListRobots)
+	v1.POST("/robots/register", h.RegisterRobot) // REST registration for sim launcher / external agents
 	v1.GET("/robots/:id", h.GetRobot)
 	v1.POST("/robots/:id/assign", h.AssignTask)
+	v1.POST("/ws-ticket", h.WSTicket) // issue short-lived WebSocket auth token
 	v1.GET("/fleet/status", h.FleetStatus)
 	e.GET("/ws/telemetry", h.TelemetryWS)
+}
+
+// RegisterRobot godoc
+// POST /api/v1/robots/register
+// Registers a simulated or external robot without going through gRPC.
+// Used by the Gazebo sim launcher and other non-Rust agents.
+func (h *Handler) RegisterRobot(c echo.Context) error {
+	var body struct {
+		ID          string `json:"id"`
+		Name        string `json:"name"`
+		ChassisType string `json:"chassis_type"`
+		IsSimulated bool   `json:"is_simulated"`
+		Status      string `json:"status"`
+	}
+	if err := c.Bind(&body); err != nil {
+		return echo.ErrBadRequest
+	}
+	if body.ChassisType == "" {
+		return echo.NewHTTPError(http.StatusBadRequest, "chassis_type required")
+	}
+	if body.ID == "" {
+		body.ID = db.NewID()
+	}
+	if body.Status == "" {
+		body.Status = "idle"
+	}
+	robot := db.Robot{
+		ID:          body.ID,
+		Name:        body.Name,
+		ChassisType: body.ChassisType,
+		IsSimulated: body.IsSimulated,
+		Status:      body.Status,
+		LastSeen:    time.Now(),
+	}
+	if err := h.db.Save(&robot).Error; err != nil {
+		return echo.ErrInternalServerError
+	}
+	return c.JSON(http.StatusCreated, robot)
+}
+
+// WSTicket godoc
+// POST /api/v1/ws-ticket
+// Issues a 30-second single-use token required for WebSocket connections when
+// API_KEY is set (browsers cannot send custom headers during WS upgrade).
+func (h *Handler) WSTicket(c echo.Context) error {
+	apiKey := strings.TrimSpace(os.Getenv("API_KEY"))
+	if apiKey == "" {
+		return c.JSON(http.StatusOK, map[string]string{"ticket": ""})
+	}
+	if c.Request().Header.Get("X-API-Key") != apiKey && c.QueryParam("api_key") != apiKey {
+		return echo.ErrUnauthorized
+	}
+	b := make([]byte, 24)
+	if _, err := rand.Read(b); err != nil {
+		return echo.ErrInternalServerError
+	}
+	ticket := base64.URLEncoding.EncodeToString(b)
+	activeTickets.Store(ticket, time.Now().Add(30*time.Second))
+	return c.JSON(http.StatusOK, map[string]string{"ticket": ticket})
 }
 
 // ListRobots godoc
@@ -138,8 +205,21 @@ func (h *Handler) FleetStatus(c echo.Context) error {
 }
 
 // TelemetryWS upgrades to WebSocket and registers client with the hub.
-// GET /ws/telemetry
+// GET /ws/telemetry?ticket=<token>
+// When API_KEY is set the caller must first obtain a ticket via POST /api/v1/ws-ticket.
 func (h *Handler) TelemetryWS(c echo.Context) error {
+	apiKey := strings.TrimSpace(os.Getenv("API_KEY"))
+	if apiKey != "" {
+		ticket := c.QueryParam("ticket")
+		if ticket == "" {
+			return echo.NewHTTPError(http.StatusUnauthorized, "ticket required for WebSocket connection")
+		}
+		val, ok := activeTickets.LoadAndDelete(ticket)
+		if !ok || time.Now().After(val.(time.Time)) {
+			return echo.NewHTTPError(http.StatusUnauthorized, "invalid or expired ticket")
+		}
+	}
+
 	conn, err := upgrader.Upgrade(c.Response(), c.Request(), nil)
 	if err != nil {
 		return err

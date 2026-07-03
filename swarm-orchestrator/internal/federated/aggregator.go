@@ -1,6 +1,7 @@
 package federated
 
 import (
+	"context"
 	"encoding/binary"
 	"fmt"
 	"math"
@@ -11,6 +12,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/tpt-swarm/swarm-orchestrator/internal/db"
+	"github.com/tpt-swarm/swarm-orchestrator/internal/llm"
 )
 
 // Aggregator runs the FedAvg loop. It receives model updates via the updates
@@ -20,10 +22,17 @@ type Aggregator struct {
 	db          *gorm.DB
 	updates     <-chan *db.ModelUpdate
 	storagePath string
+	llm         llm.LLMClient // optional; nil disables FL insight generation
 }
 
 func NewAggregator(database *gorm.DB, updates <-chan *db.ModelUpdate, storagePath string) *Aggregator {
 	return &Aggregator{db: database, updates: updates, storagePath: storagePath}
+}
+
+// WithLLM attaches an LLM client for post-round insight generation.
+func (a *Aggregator) WithLLM(client llm.LLMClient) *Aggregator {
+	a.llm = client
+	return a
 }
 
 // Run processes incoming updates and triggers aggregation rounds.
@@ -108,6 +117,29 @@ func (a *Aggregator) aggregateRound(roundID string) {
 	// Bump the skill version to the new federated version.
 	a.db.Model(&db.Skill{}).Where("id = ?", round.SkillID).
 		Update("version", newVersion)
+
+	// Optional: generate a 2-sentence convergence insight via LLM.
+	if a.llm != nil {
+		go a.generateInsight(round.ID, avgLoss, len(updates))
+	}
+}
+
+func (a *Aggregator) generateInsight(roundID string, loss float32, contributors int) {
+	prompt := fmt.Sprintf(
+		"Summarise this federated learning round in exactly 2 sentences for an operations dashboard. "+
+			"Round ID: %s. Contributors: %d. Aggregate loss: %.4f. "+
+			"Be specific about convergence trend and any concern.",
+		roundID, contributors, loss,
+	)
+	resp, err := a.llm.Complete(context.Background(), []llm.Message{
+		{Role: "system", Content: "You are a federated learning analyst. Reply in 2 sentences maximum."},
+		{Role: "user", Content: prompt},
+	}, nil)
+	if err != nil || resp == nil {
+		return
+	}
+	a.db.Model(&db.AggregationRound{}).Where("id = ?", roundID).
+		Update("insight_text", resp.Content)
 }
 
 // fedAvg computes a weighted average of gradient deltas.

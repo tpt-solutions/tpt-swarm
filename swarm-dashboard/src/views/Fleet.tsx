@@ -1,8 +1,8 @@
-import { useQuery } from '@tanstack/react-query'
-import { Battery, Bot, CircleDot, Cpu, Wifi, WifiOff, X, Clock } from 'lucide-react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Battery, Bot, CircleDot, Cpu, ListOrdered, Trash2, Wifi, WifiOff, X, Clock } from 'lucide-react'
 import { useState } from 'react'
 import { useTelemetry } from '@/hooks/useTelemetry'
-import { api, type Robot, type Deployment } from '@/lib/api'
+import { api, type Robot, type Deployment, type Task } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
 const STATUS_COLOR: Record<string, string> = {
@@ -18,6 +18,86 @@ const DEPLOY_STATUS_COLOR: Record<string, string> = {
   active: 'text-blue-400',
   completed: 'text-green-400',
   failed: 'text-red-400',
+}
+
+const TASK_STATUS_COLOR: Record<string, string> = {
+  pending: 'text-yellow-400',
+  running: 'text-blue-400',
+  completed: 'text-green-400',
+  failed: 'text-red-400',
+  cancelled: 'text-muted-foreground',
+}
+
+// ── Task queue panel ──────────────────────────────────────────────────────────
+
+function TaskQueuePanel({ robotId }: { robotId: string }) {
+  const qc = useQueryClient()
+
+  const { data: tasks = [] } = useQuery({
+    queryKey: ['tasks', robotId],
+    queryFn: () => api.tasks.list(robotId),
+    refetchInterval: 3000,
+  })
+
+  const cancelMutation = useMutation({
+    mutationFn: (taskId: string) => api.tasks.cancel(robotId, taskId),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['tasks', robotId] }),
+  })
+
+  const activeTasks = tasks.filter((t: Task) => t.status === 'pending' || t.status === 'running')
+  const pastTasks = tasks.filter((t: Task) => t.status !== 'pending' && t.status !== 'running').slice(0, 5)
+
+  return (
+    <section>
+      <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-3 flex items-center gap-1.5">
+        <ListOrdered className="h-3.5 w-3.5" />
+        Task Queue
+        {activeTasks.length > 0 && (
+          <span className="ml-1 rounded-full bg-blue-900 text-blue-200 text-xs px-1.5 py-0.5">{activeTasks.length}</span>
+        )}
+      </h4>
+
+      {activeTasks.length === 0 && pastTasks.length === 0 ? (
+        <p className="text-xs text-muted-foreground">No tasks queued.</p>
+      ) : (
+        <div className="flex flex-col gap-1.5">
+          {activeTasks.map((t: Task) => (
+            <div key={t.id} className="flex items-center gap-2 rounded-lg border border-border bg-secondary/50 px-3 py-2 text-xs">
+              <span className={cn('font-medium w-14 shrink-0', TASK_STATUS_COLOR[t.status])}>{t.status}</span>
+              <span className="font-mono truncate flex-1">{t.skill_id.slice(0, 20)}</span>
+              {t.priority > 0 && (
+                <span className="text-muted-foreground shrink-0">p{t.priority}</span>
+              )}
+              {t.status === 'pending' && (
+                <button
+                  onClick={() => cancelMutation.mutate(t.id)}
+                  className="rounded p-0.5 hover:bg-red-900/50 text-muted-foreground hover:text-red-300 transition-colors"
+                  title="Cancel task"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          ))}
+          {pastTasks.length > 0 && (
+            <details className="text-xs">
+              <summary className="cursor-pointer text-muted-foreground hover:text-foreground py-1">
+                {pastTasks.length} completed/failed
+              </summary>
+              <div className="flex flex-col gap-1 mt-1">
+                {pastTasks.map((t: Task) => (
+                  <div key={t.id} className="flex items-center gap-2 rounded-lg border border-border/50 bg-secondary/30 px-3 py-1.5 text-xs opacity-60">
+                    <span className={cn('font-medium w-14 shrink-0', TASK_STATUS_COLOR[t.status])}>{t.status}</span>
+                    <span className="font-mono truncate flex-1">{t.skill_id.slice(0, 20)}</span>
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
+        </div>
+      )}
+    </section>
+  )
 }
 
 // ── Robot detail modal ────────────────────────────────────────────────────────
@@ -134,6 +214,9 @@ function RobotModal({ robotId, onClose }: { robotId: string; onClose: () => void
                 <dd>{new Date(robot.last_seen).toLocaleString()}</dd>
               </dl>
             </section>
+
+            {/* Task queue */}
+            <TaskQueuePanel robotId={robotId} />
 
             {/* Deployment history */}
             <section>

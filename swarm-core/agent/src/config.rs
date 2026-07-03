@@ -4,6 +4,9 @@ use serde::Deserialize;
 pub struct AgentConfig {
     pub robot_id: Option<String>, // assigned by orchestrator if not set
     pub orchestrator_addr: String,
+    /// HTTP base URL for the orchestrator REST API (e.g. "http://localhost:8080").
+    /// Used to fetch deploy-time skill parameters without proto changes.
+    pub orchestrator_http_addr: String,
     pub grpc_tls: bool,
     pub heartbeat_interval_ms: u64,
     pub skill_cache_dir: String,
@@ -19,6 +22,7 @@ impl Default for AgentConfig {
         Self {
             robot_id: None,
             orchestrator_addr: "http://localhost:9090".into(),
+            orchestrator_http_addr: "http://localhost:8080".into(),
             grpc_tls: false,
             heartbeat_interval_ms: 500,
             skill_cache_dir: "/tmp/swarm-skills".into(),

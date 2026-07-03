@@ -102,7 +102,7 @@ data = json.dumps({{
     "status": "idle",
 }}).encode()
 req = urllib.request.Request(
-    "{orch_addr}/api/v1/robots",
+    "{orch_addr}/api/v1/robots/register",
     data=data,
     headers={{"Content-Type": "application/json"}},
     method="POST",

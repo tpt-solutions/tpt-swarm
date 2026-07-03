@@ -23,6 +23,29 @@ fn default_battery() -> f32 {
     10.0
 }
 
+fn default_input_type() -> String {
+    "sensor".to_string()
+}
+
+/// Describes a single runtime parameter a skill can accept at deploy time.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ParamSpec {
+    pub name: String,
+    /// "string" | "float" | "int" | "bool"
+    #[serde(default = "default_param_type")]
+    pub param_type: String,
+    #[serde(default)]
+    pub default_value: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub required: bool,
+}
+
+fn default_param_type() -> String {
+    "string".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SkillManifest {
     pub name: String,
@@ -34,6 +57,12 @@ pub struct SkillManifest {
     pub hardware_requirements: HardwareRequirements,
     #[serde(default)]
     pub author: String,
+    /// "sensor" (default) | "vision" | "multimodal"
+    #[serde(default = "default_input_type")]
+    pub input_type: String,
+    /// Runtime parameters the skill accepts; populated by operator at deploy time.
+    #[serde(default)]
+    pub params_schema: Vec<ParamSpec>,
 }
 
 impl SkillManifest {

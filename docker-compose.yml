@@ -45,6 +45,12 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
 
   dashboard:
     build:
@@ -61,7 +67,8 @@ services:
       # Set VITE_API_KEY to match the orchestrator API_KEY in production.
       VITE_API_KEY: ""
     depends_on:
-      - orchestrator
+      orchestrator:
+        condition: service_healthy
 
 volumes:
   postgres_data:

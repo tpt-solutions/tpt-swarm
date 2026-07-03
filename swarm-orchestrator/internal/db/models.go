@@ -51,6 +51,7 @@ type Deployment struct {
 	SkillID    string    `gorm:"index" json:"skill_id"`
 	RobotID    string    `gorm:"index" json:"robot_id"`
 	Status     string    `json:"status"` // pending, active, completed, failed
+	Params     StringMap `gorm:"type:text" json:"params"`
 	DeployedAt time.Time `json:"deployed_at"`
 	UpdatedAt  time.Time `json:"updated_at"`
 }
@@ -68,16 +69,29 @@ type ModelUpdate struct {
 	Timestamp           time.Time `json:"timestamp"`
 }
 
+// Experiment groups aggregation rounds into a named FL research run.
+type Experiment struct {
+	ID           string    `gorm:"primarykey" json:"id"`
+	Name         string    `json:"name"`
+	Description  string    `json:"description"`
+	SkillID      string    `gorm:"index" json:"skill_id"`
+	HyperParams  StringMap `gorm:"type:text" json:"hyper_params"`
+	Tags         StringSlice `gorm:"type:text" json:"tags"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
 // AggregationRound tracks one FedAvg aggregation cycle for a skill.
 type AggregationRound struct {
 	ID              string     `gorm:"primarykey" json:"id"`
 	SkillID         string     `gorm:"index" json:"skill_id"`
+	ExperimentID    string     `gorm:"index" json:"experiment_id,omitempty"`
 	Status          string     `json:"status"` // collecting, aggregating, complete, failed
 	UpdatesReceived int        `json:"updates_received"`
 	UpdatesRequired int        `json:"updates_required"`
 	NewVersion      string     `json:"new_version"`
 	AggregateLoss   float32    `json:"aggregate_loss"`
 	NumContributors int        `json:"num_contributors"`
+	InsightText     string     `gorm:"type:text" json:"insight_text,omitempty"`
 	WindowOpenAt    time.Time  `json:"window_open_at"`
 	WindowCloseAt   time.Time  `json:"window_close_at"`
 	CompletedAt     *time.Time `json:"completed_at,omitempty"`

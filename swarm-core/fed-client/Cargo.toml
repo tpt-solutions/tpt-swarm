@@ -15,3 +15,4 @@ uuid = { workspace = true }
 chrono = { workspace = true }
 proto-gen = { path = "../proto-gen" }
 tonic = { workspace = true }
+base64 = "0.22"
