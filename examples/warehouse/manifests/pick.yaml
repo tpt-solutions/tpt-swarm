@@ -1,0 +1,23 @@
+name: pick
+version: "1.0.0"
+description: Pick an item from a labelled shelf location
+author: tpt-swarm-examples
+chassis_types: ["manipulator_arm", "mobile_manipulator"]
+input_type: sensor
+input_schema:
+  - name: joint_states
+    shape: [1, 7]
+    dtype: float32
+output_schema:
+  - name: joint_targets
+    shape: [1, 7]
+    dtype: float32
+params_schema:
+  - name: shelf_id
+    param_type: string
+    description: Target shelf identifier (e.g. A3, B12)
+    required: true
+  - name: item_weight
+    param_type: float
+    default_value: "1.0"
+    description: Expected item weight in kg (for grip force)

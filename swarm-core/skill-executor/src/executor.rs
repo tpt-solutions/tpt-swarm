@@ -1,5 +1,5 @@
 use anyhow::{bail, Context, Result};
-use image::{imageops::FilterType, DynamicImage};
+use image::imageops::FilterType;
 use ndarray::{Array2, Array4};
 use ort::{
     inputs,

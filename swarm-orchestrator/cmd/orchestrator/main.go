@@ -57,6 +57,12 @@ func main() {
 		log.Fatal().Err(err).Msg("extended migration failed")
 	}
 
+	// --- WebSocket hub ---
+	hub := ws.NewHub()
+
+	// --- Federated aggregator channel ---
+	fedUpdates := make(chan *db.ModelUpdate, 256)
+
 	// --- LLM client (optional) ---
 	llmClient, err := llm.NewFromEnv()
 	if err != nil {
@@ -65,14 +71,13 @@ func main() {
 		log.Info().Str("provider", llmClient.Provider()).Str("model", llmClient.Model()).Msg("LLM client ready")
 	}
 
-	// Wire LLM into aggregator for FL insight, then start
+	// --- FedAvg aggregator ---
+	aggregator := federated.NewAggregator(database, fedUpdates, cfg.SkillStoragePath)
 	go aggregator.WithLLM(llmClient).Run()
+	log.Info().Msg("federated aggregator running")
 
-	// --- WebSocket hub ---
-	hub := ws.NewHub()
-
-	// --- Federated aggregator channel ---
-	fedUpdates := make(chan *db.ModelUpdate, 256)
+	// --- Anomaly monitor ---
+	go anomaly.NewMonitor(database, hub).Run(ctx)
 
 	// --- gRPC server ---
 	grpcSrv := grpcserver.New(database, hub, cfg.SkillStoragePath, fedUpdates, cfg.P2PAddr)
@@ -93,13 +98,6 @@ func main() {
 			log.Error().Err(err).Msg("gRPC server error")
 		}
 	}()
-
-	// --- FedAvg aggregator (LLM wired after client is created below) ---
-	aggregator := federated.NewAggregator(database, fedUpdates, cfg.SkillStoragePath)
-	log.Info().Msg("federated aggregator running")
-
-	// --- Anomaly monitor ---
-	go anomaly.NewMonitor(database, hub).Run(ctx)
 
 	// --- P2P gossip server ---
 	p2pSrv, err := p2p.NewServer(ctx, cfg.P2PAddr)

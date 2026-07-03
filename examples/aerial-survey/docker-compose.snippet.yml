@@ -1,0 +1,30 @@
+services:
+  drone-001:
+    image: ghcr.io/tpt-swarm/mock-agent:latest
+    environment:
+      ORCHESTRATOR_ADDR: http://orchestrator:8080
+      ROBOT_CHASSIS: quadrotor
+      ROBOT_ID: drone-001
+    depends_on:
+      orchestrator:
+        condition: service_healthy
+
+  drone-002:
+    image: ghcr.io/tpt-swarm/mock-agent:latest
+    environment:
+      ORCHESTRATOR_ADDR: http://orchestrator:8080
+      ROBOT_CHASSIS: quadrotor
+      ROBOT_ID: drone-002
+    depends_on:
+      orchestrator:
+        condition: service_healthy
+
+  drone-003:
+    image: ghcr.io/tpt-swarm/mock-agent:latest
+    environment:
+      ORCHESTRATOR_ADDR: http://orchestrator:8080
+      ROBOT_CHASSIS: quadrotor
+      ROBOT_ID: drone-003
+    depends_on:
+      orchestrator:
+        condition: service_healthy

@@ -1,0 +1,20 @@
+name: place
+version: "1.0.0"
+description: Place a held item into a destination zone
+author: tpt-swarm-examples
+chassis_types: ["manipulator_arm", "mobile_manipulator"]
+input_type: sensor
+input_schema:
+  - name: joint_states
+    shape: [1, 7]
+    dtype: float32
+output_schema:
+  - name: joint_targets
+    shape: [1, 7]
+    dtype: float32
+params_schema:
+  - name: zone
+    param_type: string
+    default_value: "dispatch"
+    description: Destination zone name
+    required: true

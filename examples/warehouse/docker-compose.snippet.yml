@@ -1,0 +1,35 @@
+# Add to your docker-compose.yml to run a 3-robot warehouse simulation
+# alongside the standard SwarmOS stack.
+#
+# Usage: docker compose -f docker-compose.yml -f examples/warehouse/docker-compose.snippet.yml up
+
+services:
+  warehouse-robot-1:
+    image: ghcr.io/tpt-swarm/mock-agent:latest
+    environment:
+      ORCHESTRATOR_ADDR: http://orchestrator:8080
+      ROBOT_CHASSIS: mobile_manipulator
+      ROBOT_ID: warehouse-001
+    depends_on:
+      orchestrator:
+        condition: service_healthy
+
+  warehouse-robot-2:
+    image: ghcr.io/tpt-swarm/mock-agent:latest
+    environment:
+      ORCHESTRATOR_ADDR: http://orchestrator:8080
+      ROBOT_CHASSIS: mobile_manipulator
+      ROBOT_ID: warehouse-002
+    depends_on:
+      orchestrator:
+        condition: service_healthy
+
+  warehouse-robot-3:
+    image: ghcr.io/tpt-swarm/mock-agent:latest
+    environment:
+      ORCHESTRATOR_ADDR: http://orchestrator:8080
+      ROBOT_CHASSIS: mobile_manipulator
+      ROBOT_ID: warehouse-003
+    depends_on:
+      orchestrator:
+        condition: service_healthy

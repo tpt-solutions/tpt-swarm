@@ -22,12 +22,17 @@ func GenerateReport(ctx context.Context, database *gorm.DB, client llm.LLMClient
 	var steps []MissionStep
 	database.Where("mission_id = ?", missionID).Order("step_order").Find(&steps)
 
-	var deployments []db.Deployment
-	taskIDs := make([]string, 0, len(steps))
+	// Fetch deployments for all steps to include their execution status in the report.
+	var taskIDs []string
 	for _, s := range steps {
 		if s.TaskID != "" {
 			taskIDs = append(taskIDs, s.TaskID)
 		}
+	}
+	var deployments []db.Deployment
+	if len(taskIDs) > 0 {
+		database.Where("robot_id IN (SELECT robot_id FROM tasks WHERE id IN ?)", taskIDs).
+			Order("deployed_at DESC").Limit(len(steps) * 2).Find(&deployments)
 	}
 
 	var sb strings.Builder
@@ -43,7 +48,6 @@ func GenerateReport(ctx context.Context, database *gorm.DB, client llm.LLMClient
 		}
 		sb.WriteString(fmt.Sprintf("- Robot `%s`: skill `%s` — %s\n", s.RobotID, s.SkillID, status))
 	}
-	_ = taskIDs
 
 	prompt := sb.String() + "\n\nWrite a concise Markdown inspection report summarising this mission's outcomes, " +
 		"noting any failures, and recommending follow-up actions where appropriate."

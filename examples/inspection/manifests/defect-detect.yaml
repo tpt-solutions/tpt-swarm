@@ -1,0 +1,26 @@
+name: defect-detect
+version: "1.0.0"
+description: Detect surface defects (corrosion, cracks, deformation) from camera frames
+author: tpt-swarm-examples
+chassis_types: ["inspection_crawler", "mobile_base", "quadrotor"]
+input_type: vision
+input_schema:
+  - name: camera_frame
+    shape: [1, 3, 224, 224]
+    dtype: float32
+output_schema:
+  - name: defect_class
+    shape: [1, 5]
+    dtype: float32
+  - name: confidence
+    shape: [1, 1]
+    dtype: float32
+params_schema:
+  - name: section_id
+    param_type: string
+    description: Pipeline section identifier for labelling results
+    required: true
+  - name: confidence_threshold
+    param_type: float
+    default_value: "0.7"
+    description: Minimum confidence to flag a defect

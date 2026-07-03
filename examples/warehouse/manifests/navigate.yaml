@@ -1,0 +1,29 @@
+name: navigate
+version: "1.0.0"
+description: Navigate a mobile robot to a target pose
+author: tpt-swarm-examples
+chassis_types: ["mobile_base", "differential_drive", "omni"]
+input_type: sensor
+input_schema:
+  - name: observation
+    shape: [1, 12]
+    dtype: float32
+output_schema:
+  - name: velocity
+    shape: [1, 2]
+    dtype: float32
+params_schema:
+  - name: target_x
+    param_type: float
+    default_value: "0.0"
+    description: Target X position in metres
+    required: true
+  - name: target_y
+    param_type: float
+    default_value: "0.0"
+    description: Target Y position in metres
+    required: true
+  - name: max_speed
+    param_type: float
+    default_value: "0.5"
+    description: Maximum linear velocity in m/s
